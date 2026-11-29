@@ -28,7 +28,7 @@ export function SpeechModel() {
         <h3 id="speech-title">Speech model for dictation</h3>
         <ul>
           <li>
-            Dictation needs <b>Parakeet TDT 0.6B INT8</b>, a speech model from NVIDIA (CC-BY-4.0, through sherpa-onnx).
+            Dictation needs <b>Parakeet Ultra INT8</b>, a speech model from Moondream based on NVIDIA Parakeet TDT 0.6B v3 (CC-BY-4.0, through sherpa-onnx).
           </li>
           <li>Speech is transcribed on this Mac and is not sent anywhere.</li>
           <li>It is about 465 MB to download and 640 MB on disk, stored in ~/.x-bench/models.</li>
@@ -156,7 +156,7 @@ export function SpeechModelSetting() {
         </p>
       ) : null}
       <p className="provider-hint">
-        Parakeet TDT 0.6B INT8 from NVIDIA (CC-BY-4.0, through sherpa-onnx). About 465 MB to download and 640 MB on disk, in
+        Parakeet Ultra INT8 from Moondream, based on NVIDIA Parakeet TDT 0.6B v3 (CC-BY-4.0, through sherpa-onnx). About 465 MB to download and 640 MB on disk, in
         ~/.x-bench/models. Speech is transcribed on this Mac and is not sent anywhere.
       </p>
     </>

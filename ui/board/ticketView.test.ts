@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { avatarTone, dropIndex, hideCollapsed, nestCards, placeAmong, dueState, initials, nextCard, personCounts, personMatch, placeInOrder, relativeTime, reorderTasks } from "./ticketView.ts";
+import { ancestorsOf, avatarTone, dropIndex, hideCollapsed, listRows, nestCards, placeAmong, dueState, initials, nextCard, personCounts, personMatch, placeInOrder, relativeTime, reorderTasks } from "./ticketView.ts";
 
 test("initials take the first and last word, or a single word's first two letters", () => {
   assert.equal(initials("Thimo Eder"), "TE");
@@ -108,4 +108,34 @@ test("a drop among the cards that show places the card in the whole column", () 
   assert.deepEqual(placeAmong(column, ["a", "c"], "d", 0), ["d", "a", "b", "c"]);
   assert.deepEqual(placeAmong(column, ["a", "c"], "x", 2), ["a", "b", "c", "x", "d"]);
   assert.deepEqual(placeAmong(["a", "b"], [], "x", 0), ["a", "b", "x"]);
+});
+
+const columns = [{ value: "open" }, { value: "active" }, { value: null }];
+const task = (id: number, status: string | null, parentId?: number) => ({ id, attributes: status ? { status } : {}, ...(parentId ? { parentId } : {}) });
+const tasks = [task(1, "active"), task(2, null, 1), task(3, "open", 1), task(4, "open"), task(5, "gone")];
+
+test("the list shows the last changed ticket first, and a ticket without a change last", () => {
+  const dated = [{ ...task(1, "open"), updated_at: "2026-01-02T10:00:00Z" }, task(2, "open"), { ...task(3, "active"), updated: "2026-01-03T10:00:00Z" }, { ...task(4, "active"), updated_at: "2026-01-01T10:00:00Z" }];
+  assert.deepEqual(listRows(dated, columns, new Set()).map((row) => row.id), ["3", "1", "4", "2"]);
+});
+
+test("tickets without a change keep the columns' order, and tickets of no column stay out", () => {
+  assert.deepEqual(listRows(tasks, columns, new Set()).map((row) => [row.id, row.depth, row.children]), [["4", 0, 0], ["1", 0, 2]]);
+});
+
+test("a sub-task shows under its open parent, from any column", () => {
+  const rows = listRows(tasks, columns, new Set(["1"]));
+  assert.deepEqual(rows.map((row) => [row.id, row.depth]), [["4", 0], ["1", 0], ["3", 1], ["2", 1]]);
+});
+
+test("a sub-task whose parent is filtered out stays at the top level and names its parent", () => {
+  const rows = listRows([task(3, "open", 1)], columns, new Set());
+  assert.deepEqual(rows.map((row) => [row.id, row.depth, row.parentAway]), [["3", 0, true]]);
+});
+
+test("a ticket's ancestors run from its parent up, and a parent loop ends them", () => {
+  const cards = [{ id: "1", parent: null }, { id: "2", parent: "1" }, { id: "3", parent: "2" }, { id: "4", parent: "5" }, { id: "5", parent: "4" }];
+  assert.deepEqual(ancestorsOf(cards, "3"), ["2", "1"]);
+  assert.deepEqual(ancestorsOf(cards, "1"), []);
+  assert.deepEqual(ancestorsOf(cards, "4"), ["5"]);
 });

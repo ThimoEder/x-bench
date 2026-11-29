@@ -41,12 +41,12 @@ ${MIT_TERMS}`,
 // Code and models that do not come from npm.
 const VENDORED: License[] = [
   {
-    name: "Parakeet TDT 0.6B v3",
+    name: "Parakeet Ultra",
     version: "int8",
     license: "CC-BY-4.0",
-    url: "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3",
-    note: "Speech model for dictation, downloaded on first use. By NVIDIA, converted to ONNX by the sherpa-onnx project.",
-    text: "parakeet-tdt-0.6b-v3 © NVIDIA Corporation, licensed under the Creative Commons Attribution 4.0 International License (CC BY 4.0).\nConverted to ONNX and quantized to int8 by the k2-fsa/sherpa-onnx project.\n\nhttps://creativecommons.org/licenses/by/4.0/",
+    url: "https://huggingface.co/moondream/parakeet-ultra",
+    note: "Speech model for dictation, downloaded on first use. By Moondream, post-trained from NVIDIA Parakeet TDT 0.6B v3, converted to ONNX by the sherpa-onnx project.",
+    text: "parakeet-ultra by Moondream, licensed under the Creative Commons Attribution 4.0 International License (CC BY 4.0).\nBased on parakeet-tdt-0.6b-v3 © NVIDIA Corporation, licensed under CC BY 4.0 (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3).\nConverted to ONNX and quantized to int8 by the k2-fsa/sherpa-onnx project.\n\nhttps://creativecommons.org/licenses/by/4.0/",
   },
   {
     name: "Lobe Icons",

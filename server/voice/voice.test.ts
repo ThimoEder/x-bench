@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { encodeWav } from "../../ui/chat/composer/voice.ts";
 import type { Waveform } from "sherpa-onnx-node";
-import { createVoice, decodeWav, readAudio, weightsReady, type DownloadProgress } from "./voice.ts";
+import { createVoice, decodeWav, OLD_MODEL_NAME, readAudio, weightsReady, type DownloadProgress } from "./voice.ts";
 
 class FakeRequest extends EventEmitter {
   destroy() {
@@ -56,8 +56,11 @@ test("transcribe uses a stub recognizer and skips the download when weights exis
   assert.equal(voice.status().state, "ready");
 });
 
-test("a download reports progress, unpacks, loads and becomes ready", async () => {
+test("a download reports progress, unpacks, loads, becomes ready and deletes the old model", async () => {
   const dir = path.join(mkdtempSync(path.join(os.tmpdir(), "x-bench-voice-")), "model");
+  const oldModel = path.join(path.dirname(dir), OLD_MODEL_NAME);
+  mkdirSync(oldModel);
+  writeWeights(oldModel);
   const steps = gates();
   let loads = 0;
   const voice = createVoice({
@@ -83,9 +86,11 @@ test("a download reports progress, unpacks, loads and becomes ready", async () =
   steps.release();
   await steps.reached();
   assert.equal(voice.status().state, "unpacking");
+  assert.equal(existsSync(oldModel), true);
   steps.release();
   await done;
   assert.equal(voice.status().state, "ready");
+  assert.equal(existsSync(oldModel), false);
   assert.ok(voice.status().size > 0);
   assert.equal(existsSync(`${dir}.partial`), false);
   assert.equal(await voice.transcribe(Buffer.from(encodeWav(new Float32Array([0.2]), 16000))), "ok");

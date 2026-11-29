@@ -14,6 +14,7 @@ export interface BoardSource<B extends BoardBinding> {
   // A binding from tickets.json or a new bind, checked and clipped. null when it is malformed.
   binding(input: unknown): B | null;
   rules(binding: B, ticket: BoardTicket | null | undefined, settings: BoardSettings): string;
+  boardId(binding: B): string;
 }
 
 const sources: { [P in BoardProvider]: BoardSource<Extract<BoardBinding, { provider: P }>> } = {
@@ -29,4 +30,8 @@ export function providerOf(value: unknown): BoardProvider {
 
 export function sourceOf(provider: BoardProvider): BoardSource<BoardBinding> {
   return sources[provider];
+}
+
+export function boardKey(binding: BoardBinding): string {
+  return `${binding.provider}:${sourceOf(binding.provider).boardId(binding)}`;
 }

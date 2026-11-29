@@ -81,3 +81,16 @@ test("a ticket that does not start shows as an event line in the main chat, and 
   await expect(sheet).toBeHidden();
   await expect(folder.getByTestId("folder-count")).toHaveText("1 / 2");
 });
+
+test("in a short window the run sheet scrolls to its start button", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 420 });
+  await page.goto("/");
+  await page.getByRole("complementary").getByRole("button", { name: SEED.project, exact: true }).click();
+  await page.getByRole("article").filter({ hasText: SEED.tickets.parent }).click();
+  await page.getByTestId("run-queue").click();
+
+  const sheet = page.getByRole("dialog", { name: "Run sub-tickets" });
+  await expect(sheet.getByTestId("queue-plan").getByRole("listitem")).toHaveCount(3);
+  await sheet.getByTestId("queue-start").scrollIntoViewIfNeeded();
+  await expect(sheet.getByTestId("queue-start")).toBeInViewport();
+});

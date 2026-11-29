@@ -6,6 +6,8 @@ import { Window } from "happy-dom";
 export function installDom(): Window {
   register("./tsx-hooks.ts", import.meta.url);
   const window = new Window({ url: "http://127.0.0.1:8787/" });
+  // Components skip their animations where Element has no animate; the browser tests cover them.
+  Object.defineProperty(window.Element.prototype, "animate", { value: undefined, configurable: true });
   const globals: Record<string, unknown> = {
     window,
     document: window.document,

@@ -292,7 +292,7 @@ export function createApp({ providers, desk, voice, quietVolume = createQuietVol
       remote: remote ? remote.state() : REMOTE_OFF,
       routines: { scheduler: { here: false, takesPart: false, port: null }, desktop: false, list: [] },
       queues: [],
-      app: { desktop: Boolean(keepAwake), keepAwake: false, planTool: false },
+      app: { desktop: Boolean(keepAwake), keepAwake: false, planTool: true },
       reveal: null,
     },
     sidebarState: readSidebar(paths.sidebar),

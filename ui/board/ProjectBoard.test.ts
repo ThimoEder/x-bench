@@ -30,9 +30,10 @@ const board = {
   ],
   me: me.id,
   url: "https://example.atlassian.net/secure/RapidBoard.jspa?rapidView=1",
+  key: "jira:1",
 };
 
-async function mount(cwd: string, url = board.url, call: (path: string) => Promise<unknown> = async () => ({ ...board, url })) {
+async function mount(cwd: string, key = board.key, call: (path: string) => Promise<unknown> = async () => ({ ...board, key })) {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
@@ -91,7 +92,29 @@ test("the person picked on a board comes back on that board in any folder, and a
   assert.equal(personButton(again.container).textContent, "LBLena Berg");
   act(() => again.root.unmount());
 
-  const other = await mount("/repo", "https://example.atlassian.net/secure/RapidBoard.jspa?rapidView=2");
+  const other = await mount("/repo", "jira:2");
+  assert.equal(titles(other.container).length, 4);
+  act(() => other.root.unmount());
+});
+
+test("the filters set on a board come back on that board in any folder, and another board starts unfiltered", async () => {
+  localStorage.clear();
+  const bug = { id: "L1", title: "Bug", color: "red" };
+  const load = (key: string) => async () => ({ ...board, url: null, key, tasks: board.tasks.map((task, index) => ({ ...task, labels: index % 2 ? [] : [bug] })) });
+  const filterButton = (container: Element) => [...container.querySelectorAll<HTMLButtonElement>(".board-filter")].find((item) => item.textContent?.startsWith("Filter"))!;
+  const first = await mount("/repo", board.key, load(board.key));
+  act(() => click(filterButton(first.container)));
+  const bugBox = [...first.container.querySelectorAll(".board-filter-panel label")].find((item) => item.textContent === "Bug")!.querySelector("input")!;
+  act(() => click(bugBox));
+  assert.deepEqual(titles(first.container), ["Mine", "Ours"]);
+  act(() => first.root.unmount());
+
+  const again = await mount("/repo-worktree", board.key, load(board.key));
+  assert.deepEqual(titles(again.container), ["Mine", "Ours"]);
+  assert.equal(filterButton(again.container).textContent, "Filter · 1");
+  act(() => again.root.unmount());
+
+  const other = await mount("/repo", "jira:2", load("jira:2"));
   assert.equal(titles(other.container).length, 4);
   act(() => other.root.unmount());
 });
@@ -107,7 +130,7 @@ test("a board draws the host's saved board while it loads in full, and when open
       answer = resolve;
     });
   };
-  const first = await mount("/kept", board.url, call);
+  const first = await mount("/kept", board.key, call);
   assert.deepEqual(titles(first.container), ["Mine"]);
   assert.doesNotMatch(asked.at(-1) ?? "", /activity=|saved=/);
   await act(async () => {
@@ -118,7 +141,7 @@ test("a board draws the host's saved board while it loads in full, and when open
   act(() => first.root.unmount());
 
   asked.length = 0;
-  const again = await mount("/kept", board.url, call);
+  const again = await mount("/kept", board.key, call);
   assert.equal(titles(again.container).length, 4);
   assert.equal(asked.length, 1);
   assert.match(asked[0] ?? "", /activity=new/);
@@ -127,7 +150,7 @@ test("a board draws the host's saved board while it loads in full, and when open
 
 test("a kept board stays on screen when its refresh fails", async () => {
   localStorage.clear();
-  const seed = await mount("/refused", board.url, async () => ({ ...board, activity: "same" }));
+  const seed = await mount("/refused", board.key, async () => ({ ...board, activity: "same" }));
   act(() => seed.root.unmount());
 
   let refuse = true;
@@ -135,7 +158,7 @@ test("a kept board stays on screen when its refresh fails", async () => {
     if (refuse) throw new Error("Jira is not reachable");
     return { unchanged: true, activity: "same" };
   };
-  const again = await mount("/refused", board.url, call);
+  const again = await mount("/refused", board.key, call);
   assert.equal(titles(again.container).length, 4);
   assert.doesNotMatch(again.container.textContent ?? "", /Jira is not reachable/);
   refuse = false;
@@ -153,13 +176,13 @@ test("a load that ends after the board was left is the board it opens on next", 
   const slow = (path: string) => (path.includes("saved=1") ? Promise.resolve({}) : new Promise((resolve) => {
     answer = resolve;
   }));
-  const first = await mount("/left", board.url, slow);
+  const first = await mount("/left", board.key, slow);
   act(() => first.root.unmount());
   answer({ ...board, activity: "late" });
   await wait(10);
 
   const asked: string[] = [];
-  const again = await mount("/left", board.url, async (path) => {
+  const again = await mount("/left", board.key, async (path) => {
     asked.push(path);
     return { unchanged: true, activity: "late" };
   });
@@ -171,7 +194,7 @@ test("a load that ends after the board was left is the board it opens on next", 
 test("the reload button loads the whole board and tells when it was last checked", async () => {
   localStorage.clear();
   const asked: string[] = [];
-  const mounted = await mount("/reload", board.url, async (path) => {
+  const mounted = await mount("/reload", board.key, async (path) => {
     asked.push(path);
     return path.includes("activity=") ? { unchanged: true, activity: "stamp" } : { ...board, activity: "stamp" };
   });
@@ -193,7 +216,7 @@ test("the reload button loads the whole board and tells when it was last checked
 
 test("a board that fails to load shows the error, and the address the host names for it", async () => {
   localStorage.clear();
-  const failed = await mount("/unreachable", board.url, async (path) => {
+  const failed = await mount("/unreachable", board.key, async (path) => {
     if (path.includes("saved=1")) return {};
     throw Object.assign(new Error("The local board is not reachable"), { reply: { address: "http://127.0.0.1:4345" } });
   });
@@ -208,7 +231,7 @@ test("an older load that ends after a newer one leaves the newer board kept", as
   const slow = (path: string) => (path.includes("saved=1") ? Promise.resolve({}) : new Promise((resolve) => {
     answers.push(resolve);
   }));
-  const first = await mount("/order", board.url, slow);
+  const first = await mount("/order", board.key, slow);
   await act(async () => {
     window.dispatchEvent(new Event("focus"));
     await wait(10);
@@ -221,7 +244,7 @@ test("an older load that ends after a newer one leaves the newer board kept", as
   await wait(5);
 
   const asked: string[] = [];
-  const again = await mount("/order", board.url, async (path) => {
+  const again = await mount("/order", board.key, async (path) => {
     asked.push(path);
     return { unchanged: true, activity: "newer" };
   });

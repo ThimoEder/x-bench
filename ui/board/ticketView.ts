@@ -1,5 +1,7 @@
 // How the board and the ticket detail show people, times and due dates, and where a dropped card lands.
 
+import { parentOf, taskStatus, textOf, type BoardColumn, type BoardTask } from "./boardData.ts";
+
 const TONES = ["var(--status-active)", "var(--edit)", "var(--ok)", "var(--task)", "var(--attention)", "var(--status-open)"];
 
 export function initials(name: string): string {
@@ -181,6 +183,14 @@ export function nestCards(cards: { id: string; parent: string | null }[]): Neste
   return nested;
 }
 
+// The ids of the ticket's parent, its parent's parent and so on, nearest first, ending where the chain loops.
+export function ancestorsOf(cards: { id: string; parent: string | null }[], id: string): string[] {
+  const parentOf = new Map(cards.map((card) => [card.id, card.parent]));
+  const chain: string[] = [];
+  for (let parent = parentOf.get(id); parent && parent !== id && !chain.includes(parent); parent = parentOf.get(parent)) chain.push(parent);
+  return chain;
+}
+
 // The cards that show: those under a parent stay hidden until that parent is open.
 export function hideCollapsed<T extends NestedCard>(cards: T[], open: ReadonlySet<string>): T[] {
   const shown: T[] = [];
@@ -205,4 +215,15 @@ export function placeAmong(column: string[], shown: string[], moved: string, ind
   else if (below !== undefined && rest.includes(below)) rest.splice(rest.indexOf(below), 0, moved);
   else rest.push(moved);
   return rest;
+}
+
+// The tickets of the columns, last changed first, each sub-task right under its parent wherever the parent's column is.
+export function listRows(tasks: BoardTask[], columns: BoardColumn[], open: ReadonlySet<string>) {
+  const changed = (task: BoardTask) => parseDate(textOf(task.updated_at) || textOf(task.updated))?.getTime() ?? 0;
+  const ordered = columns.flatMap((column) => tasks.filter((task) => taskStatus(task) === column.value)).sort((a, b) => changed(b) - changed(a));
+  const byId = new Map(ordered.map((task) => [String(task.id), task]));
+  return hideCollapsed(nestCards(ordered.map((task) => ({ id: String(task.id), parent: parentOf(task) }))), open).flatMap((row) => {
+    const task = byId.get(row.id);
+    return task ? [{ ...row, task }] : [];
+  });
 }

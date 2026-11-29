@@ -420,12 +420,12 @@ test("the general section keeps the Mac awake through the host, and only in the 
   assert.equal(browser.container.querySelector("[data-testid=misc-block]"), null);
 });
 
-test("the experimental section turns the plan steps on through the host, in the app and in a browser tab", async () => {
-  const { container, requests } = await mount(() => ({ ok: true }), { tab: "general", app: { desktop: false, keepAwake: false, planTool: false } });
-  const planTool = must(container.querySelector<HTMLInputElement>("[data-testid=experimental-block] [data-testid=plan-tool]"));
-  assert.equal(planTool.checked, false);
+test("the chats section turns the plan steps off through the host, in the app and in a browser tab", async () => {
+  const { container, requests } = await mount(() => ({ ok: true }), { tab: "general", app: { desktop: false, keepAwake: false, planTool: true } });
+  const planTool = must(container.querySelector<HTMLInputElement>("[data-testid=plan-tool]"));
+  assert.equal(planTool.checked, true);
   await act(async () => planTool.click());
-  assert.deepEqual(requests, [["/api/settings", { planTool: true }, undefined]]);
+  assert.deepEqual(requests, [["/api/settings", { planTool: false }, undefined]]);
 });
 
 test("the title pins as a bar once it has scrolled past its lead, and unpins at the top", async () => {

@@ -154,11 +154,22 @@ test("a session result without a session id reads as missing", () => {
   assert.equal(SessionResult.parse(null).sessionId, undefined);
 });
 
-test("a markdown plan_update is a plan document, anything else of that kind is dropped", () => {
+test("a markdown plan_update is a plan document, unsupported formats are dropped", () => {
   const plan = (value: unknown) => ({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s", update: { sessionUpdate: "plan_update", plan: value } } });
   assert.deepEqual(translate(plan({ type: "markdown", planId: "p1", content: "1. Go" })), { type: "plan-doc", id: "p1", text: "1. Go" });
   assert.equal(eventFromNotification(plan({ type: "html", planId: "p1", content: "x" })), null);
   assert.equal(eventFromNotification(plan({ type: "markdown", content: "no id" })), null);
+});
+
+test("a structured plan_update sets and clears the plan steps", () => {
+  const plan = (entries: unknown) => ({ method: "session/update", params: { sessionId: "s", update: { sessionUpdate: "plan_update", plan: { type: "items", planId: "codex-structured-plan", entries } } } });
+  const entries = [
+    { content: "Read the adapter", priority: "medium", status: "completed" },
+    { content: "Upgrade Codex", priority: "high", status: "in_progress" },
+    { content: "Verify the flows", priority: "medium", status: "pending" },
+  ];
+  assert.deepEqual(translate(plan(entries)), { type: "plan", entries });
+  assert.deepEqual(translate(plan([])), { type: "plan", entries: [] });
 });
 
 test("a message chunk keeps the harness's message id", () => {

@@ -33,7 +33,7 @@ X Bench is a Mac app around the coding agent you already use. It drives Grok Bui
 - **Board in the loop**: start a chat from a Local, Trello or Jira ticket, and the agent moves the ticket as it works.
 - **Suggestions** for the follow-up work the agent spots, to start in a new worktree, file as a ticket or swipe away.
 - **One sidebar** for every project and chat, marked while an agent works, waits on you or has news.
-- **Review pane** with the branch's diff, a file tree, plan approval and the pull request's checks.
+- **Review pane** with the branch's diff, a file tree, plan steps and approval, and the pull request's checks.
 - **One model menu** across the agents: switch a chat to another provider's model mid-thread.
 - **Worktrees**: start a chat in a new git worktree and branch with one tick.
 - **Shared browser** the agent drives while you watch, with its console and network.

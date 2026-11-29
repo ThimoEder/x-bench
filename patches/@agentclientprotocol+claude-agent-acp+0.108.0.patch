@@ -74,10 +74,10 @@ index 8d268ba..c74f19e 100644
              }
              if (!task.startedObserved) {
 diff --git a/node_modules/@agentclientprotocol/claude-agent-acp/dist/tool-calls/content.js b/node_modules/@agentclientprotocol/claude-agent-acp/dist/tool-calls/content.js
-index f58b961..12e41bb 100644
+index bfd7638..04ea30d 100644
 --- a/node_modules/@agentclientprotocol/claude-agent-acp/dist/tool-calls/content.js
 +++ b/node_modules/@agentclientprotocol/claude-agent-acp/dist/tool-calls/content.js
-@@ -185,10 +185,13 @@ export function toolResponseMarkers(toolResponse) {
+@@ -199,10 +199,13 @@ export function toolResponseMarkers(toolResponse) {
      if (!toolResponse || typeof toolResponse !== "object" || Array.isArray(toolResponse)) {
          return undefined;
      }
@@ -93,7 +93,7 @@ index f58b961..12e41bb 100644
      return Object.keys(markers).length > 0 ? markers : undefined;
  }
 diff --git a/node_modules/@agentclientprotocol/claude-agent-acp/dist/v1/acp-agent.js b/node_modules/@agentclientprotocol/claude-agent-acp/dist/v1/acp-agent.js
-index 0f37041..17ccb89 100644
+index a9b2af4..d2eadae 100644
 --- a/node_modules/@agentclientprotocol/claude-agent-acp/dist/v1/acp-agent.js
 +++ b/node_modules/@agentclientprotocol/claude-agent-acp/dist/v1/acp-agent.js
 @@ -13,7 +13,7 @@ import * as sessionIndex from "./session-index.js";
@@ -105,7 +105,7 @@ index 0f37041..17ccb89 100644
  import { AUTH_STATUS_UPDATE_METHOD, authStatusCapability, fromAccountInfo, gatewayAuthStatus, notLoggedInAuthStatus, } from "../auth-status.js";
  import { AuthStatusReporter, cliLogout } from "../auth-status-reporter.js";
  import { terminalAuthMethods as authMethodsForTerminal } from "../auth-methods.js";
-@@ -1573,12 +1573,13 @@ export class ClaudeAcpAgent {
+@@ -1575,12 +1575,13 @@ export class ClaudeAcpAgent {
              prompt: params.prompt,
          };
          const userMessage = promptToClaude(promptRequest);
@@ -121,7 +121,7 @@ index 0f37041..17ccb89 100644
          // Mark before the push and in the same synchronous section as the in-flight
          // check: the interrupt can have the CLI finalizing the aborted cycle by the
          // time the consumer next runs, and an unmarked result would settle the turn
-@@ -1599,7 +1600,35 @@ export class ClaudeAcpAgent {
+@@ -1601,7 +1602,35 @@ export class ClaudeAcpAgent {
          session.input.push(userMessage);
          const firstText = params.prompt[0]?.type === "text" ? params.prompt[0].text : "";
          await this.publishGoalFromPrompt(sessionId, firstText, steeredUuid);
@@ -158,7 +158,7 @@ index 0f37041..17ccb89 100644
      }
      async stopAsyncTask(params) {
          const session = this.sessions[params.sessionId];
-@@ -1764,6 +1793,7 @@ export class ClaudeAcpAgent {
+@@ -1766,6 +1795,7 @@ export class ClaudeAcpAgent {
          const noticedToolUses = new Set();
          const asyncTasks = (session.asyncTaskRuntime ??= new AsyncTaskRuntime(clientSupportsAsyncTasks(this.clientCapabilities), params.sessionId, async (notification) => this.client.sessionUpdate(asSdkSessionNotification(notification)), {
              notices: supportsNotices,
@@ -166,7 +166,7 @@ index 0f37041..17ccb89 100644
              // A task that a subagent tool call started belongs to the child
              // session of that tool call, like the tool call itself.
              routeOf: (toolCallId) => session.nativeSubagentRuntime?.routeOfToolCall(toolCallId, session.eagerToolCallSessions?.get(toolCallId)),
-@@ -3645,6 +3675,7 @@ export class ClaudeAcpAgent {
+@@ -3663,6 +3693,7 @@ export class ClaudeAcpAgent {
                                      // The SDK can resume a finished subagent under the same
                                      // agent id without a new task_started.
                                      resumeLiveTask(message.task_id);
@@ -174,7 +174,7 @@ index 0f37041..17ccb89 100644
                                      await subagents.taskResumed(message.task_id, sendUpdate, sendMessageResumePrompt(session.toolUseCache, message.task_id));
                                  }
                                  break;
-@@ -4954,6 +4985,7 @@ export class ClaudeAcpAgent {
+@@ -4986,6 +5017,7 @@ export class ClaudeAcpAgent {
                                  // started ended, and then resumes nothing.
                                  if (!subagents.isEndedDelegation(resumedAgentId, resume?.toolUseId)) {
                                      resumeLiveTask(resumedAgentId);
@@ -182,7 +182,7 @@ index 0f37041..17ccb89 100644
                                      await subagents.sendMessageResumed(resumedAgentId, sendUpdate, resume?.text, resume?.toolUseId);
                                  }
                              }
-@@ -8452,6 +8484,8 @@ export function v1AgentApp(logger, onAgent) {
+@@ -8524,6 +8556,8 @@ export function v1AgentApp(logger, onAgent) {
          .onRequest(methods.agent.session.prompt, (ctx) => runPromptWithCancellation(agent, ctx.params, ctx.signal))
          .onNotification(methods.agent.session.cancel, (ctx) => agent.cancel(ctx.params))
          .onRequest(STEER_METHOD, { parse: parseSteerRequest }, (ctx) => agent.steer(ctx.params))
@@ -278,7 +278,7 @@ index 3e6944e..1d89909 100644
 +    return { sessionId, uuid };
 +}
 diff --git a/node_modules/@agentclientprotocol/claude-agent-acp/package.json b/node_modules/@agentclientprotocol/claude-agent-acp/package.json
-index ca9fdb9..f364ae8 100644
+index f11dce1..3da88c0 100644
 --- a/node_modules/@agentclientprotocol/claude-agent-acp/package.json
 +++ b/node_modules/@agentclientprotocol/claude-agent-acp/package.json
 @@ -16,7 +16,8 @@

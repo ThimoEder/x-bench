@@ -33,7 +33,7 @@ const empty: PageSnapshot = {
   remote: REMOTE_OFF,
   routines: { scheduler: { here: false, takesPart: false, port: null }, desktop: false, list: [] },
   queues: [],
-  app: { desktop: false, keepAwake: false, planTool: false },
+  app: { desktop: false, keepAwake: false, planTool: true },
   reveal: null,
 };
 

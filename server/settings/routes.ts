@@ -1,4 +1,4 @@
-// The app's own settings the host acts on: keeping the Mac awake, and the experimental plan tool.
+// The app's own settings the host acts on: keeping the Mac awake, and the plan tool.
 
 import { z } from "zod";
 import { messageOf, sendJson } from "../http.ts";

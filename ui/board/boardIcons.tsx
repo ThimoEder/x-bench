@@ -257,3 +257,31 @@ export function GripIcon() {
     </Glyph>
   );
 }
+
+export function ColumnsIcon() {
+  return (
+    <Glyph size={15} width={1.8}>
+      <rect x="3.5" y="4" width="5" height="16" rx="1.5" />
+      <rect x="10" y="4" width="5" height="10" rx="1.5" />
+      <rect x="16.5" y="4" width="4" height="13" rx="1.5" />
+    </Glyph>
+  );
+}
+
+export function ListIcon() {
+  return (
+    <Glyph size={15} width={1.8}>
+      <path d="M4 6h16M4 12h16M4 18h16" />
+    </Glyph>
+  );
+}
+
+export function ThreadMark({ count }: { count: number }) {
+  const label = count === 1 ? "1 chat" : `${count} chats`;
+  return (
+    <span className="board-link" role="img" aria-label={label} title={label} data-testid="ticket-threads">
+      <LinkIcon />
+      <span>{count}</span>
+    </span>
+  );
+}

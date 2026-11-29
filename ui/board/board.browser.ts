@@ -22,6 +22,36 @@ test("a folder's board opens with every ticket in its column", async ({ page }) 
   }
 });
 
+test("the list shows the tickets with sub-tasks under their parent, opens one and shows it again after a reload", async ({ page }) => {
+  await openBoard(page);
+  await page.getByRole("button", { name: "List", exact: true }).click();
+
+  const { tickets } = SEED;
+  const titles = page.getByTestId("ticket-row").locator("strong");
+  await expect(titles).toHaveText([tickets.open, tickets.parent, tickets.active, tickets.unset]);
+  await page.getByRole("button", { name: "Show sub-tasks" }).click();
+  await expect(titles).toHaveText([tickets.open, tickets.parent, tickets.review, tickets.done, tickets.active, tickets.unset]);
+
+  const review = page.getByTestId("ticket-row").filter({ hasText: tickets.review });
+  await review.click();
+  await expect(detail(page).getByRole("heading", { name: tickets.review })).toBeVisible();
+  const reviewSearch = new URL(page.url()).search;
+
+  await page.reload();
+  await expect(page.getByRole("button", { name: "List", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(review).toHaveAttribute("aria-current", "true");
+  await detail(page).getByRole("button", { name: "Close", exact: true }).click();
+  await expect(review).toBeFocused();
+
+  await page.getByRole("button", { name: "Hide sub-tasks" }).click();
+  await expect(review).toBeHidden();
+  await page.evaluate((search) => {
+    history.pushState(null, "", search);
+    dispatchEvent(new PopStateEvent("popstate"));
+  }, reviewSearch);
+  await expect(review).toHaveAttribute("aria-current", "true");
+});
+
 test("a ticket dragged to another column stays there after a reload", async ({ page }) => {
   await openBoard(page);
 
@@ -109,6 +139,11 @@ for (const colorScheme of ["light", "dark"] as const) {
       test("the board, a ticket and the board settings look as they should", async ({ page }) => {
         await openBoard(page);
         await expect(page).toHaveScreenshot(`board-${colorScheme}-${width}.png`);
+
+        await page.getByRole("button", { name: "List", exact: true }).click();
+        await page.mouse.move(0, 0);
+        await expect(page).toHaveScreenshot(`list-${colorScheme}-${width}.png`);
+        await page.getByRole("button", { name: "Columns", exact: true }).click();
 
         await card(page, SEED.tickets.active).click();
         await expect(detail(page).getByText("Fixed in the bubble, the queue is next.")).toBeVisible();

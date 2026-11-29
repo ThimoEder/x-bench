@@ -3,6 +3,7 @@ import type { DragEvent, FormEvent } from "react";
 import type { SidebarSession, TicketLinks } from "../../server/snapshot.ts";
 import type { ComposerCatalog } from "../../server/snapshot.ts";
 import { BoardSite, type BoardSitePage, type BoardSiteRequest } from "./BoardSite.tsx";
+import { BoardList, readMode, saveMode } from "./BoardList.tsx";
 import { ThreadSheet } from "./ThreadSheet.tsx";
 import { knownTickets, QueueSheet } from "../queue/QueueSheet.tsx";
 import type { DraftPicks } from "../chat/composer/draftConfig.ts";
@@ -10,7 +11,7 @@ import type { WorktreePlan } from "../folder/draftWorktree.ts";
 import { LabelPicker } from "./LabelPicker.tsx";
 import { LabelSheet } from "./LabelSheet.tsx";
 import { Avatar, TicketDetail, TicketSkeleton } from "./TicketDetail.tsx";
-import { AlertIcon, CalendarIcon, CheckIcon, ChecklistIcon, ChevronIcon, CollapseIcon, CommentIcon, LinkIcon, PlusIcon, ReloadIcon, SlidersIcon, SubtasksIcon, TypeIcon } from "./boardIcons.tsx";
+import { AlertIcon, CalendarIcon, CheckIcon, ChecklistIcon, ChevronIcon, CollapseIcon, ColumnsIcon, CommentIcon, ListIcon, PlusIcon, ReloadIcon, SlidersIcon, SubtasksIcon, ThreadMark, TypeIcon } from "./boardIcons.tsx";
 import { columnStatus } from "../../server/board/boardSettings.ts";
 import { BoardSettingsPane, ColumnPalette, useBoardSettings } from "./BoardSettings.tsx";
 import {
@@ -53,7 +54,9 @@ import {
   clock,
   dropIndex,
   dueState,
+  ancestorsOf,
   hideCollapsed,
+  listRows,
   nestCards,
   nextCard,
   personCounts,
@@ -96,6 +99,31 @@ const DRAG_TYPE = "application/x-board-task";
 const EXPANDED_KEY = "x-bench-ticket-expanded";
 
 const PERSON_KEY = "x-bench-board-person:";
+const FILTERS_KEY = "x-bench-board-filters:";
+
+interface BoardFilters {
+  status: unknown[];
+  labels: unknown[];
+  hideEmpty: boolean;
+  type: string | null;
+}
+
+const NO_FILTERS: BoardFilters = { status: [], labels: [], hideEmpty: false, type: null };
+
+function readFilters(boardKey: string): BoardFilters {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(FILTERS_KEY + boardKey) ?? "null");
+    if (!isRecord(saved)) return NO_FILTERS;
+    return {
+      status: Array.isArray(saved.status) ? saved.status : [],
+      labels: Array.isArray(saved.labels) ? saved.labels : [],
+      hideEmpty: saved.hideEmpty === true,
+      type: typeof saved.type === "string" ? saved.type : null,
+    };
+  } catch {
+    return NO_FILTERS;
+  }
+}
 
 function readExpanded(): boolean {
   try {
@@ -169,6 +197,7 @@ export function ProjectBoard({ cwd, taskId, chats, call, onOpenSession, catalog,
   const [dragging, setDragging] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const { board, setBoard, failure, address, poll, checkedAt, reloading, reloadAll } = useBoardLoad({ cwd, query, call, refreshKey, reload, onLink });
+  const boardKey = textOf(board?.key) || cwd;
   const [menu, setMenu] = useState<CardMenu | null>(null);
   // The status of the column whose palette is open. A column without a status opens it as "".
   const [colorFor, setColorFor] = useState<string | null>(null);
@@ -186,19 +215,19 @@ export function ProjectBoard({ cwd, taskId, chats, call, onOpenSession, catalog,
   const [queueFor, setQueueFor] = useState<BoardTask | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const filterPanel = useRef<HTMLDivElement | null>(null);
-  const [statusFilter, setStatusFilter] = useState<unknown[]>([]);
-  const [labelFilter, setLabelFilter] = useState<unknown[]>([]);
-  const [hideEmpty, setHideEmpty] = useState(false);
+  const [keptFilters, setKeptFilters] = useState<{ boardKey: string; filters: BoardFilters } | null>(null);
+  const filters = keptFilters?.boardKey === boardKey ? keptFilters.filters : readFilters(boardKey);
+  const { status: statusFilter, labels: labelFilter, hideEmpty, type: typeFilter } = filters;
   const boardSettings = useBoardSettings(cwd, call, () => setReload((value) => value + 1));
   const { settings, take: takeSettings } = boardSettings;
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [typeFilter, setTypeFilter] = useState<string | null>(null);
   const [picked, setPicked] = useState<{ boardKey: string; person: BoardPerson | null } | null>(null);
   const [quickMenu, setQuickMenu] = useState<"person" | "type" | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   // Parents whose sub-tasks show under them. Sub-tasks start collapsed.
   const [openParents, setOpenParents] = useState<ReadonlySet<string>>(() => new Set());
   const [expanded, setExpanded] = useState(readExpanded);
+  const [mode, setMode] = useState(() => readMode(cwd));
   const closeDetail = useRef<() => void>(() => {});
   // The ticket whose detail failed to load, which closes its pane.
   const [missing, setMissing] = useState<unknown>(null);
@@ -272,13 +301,23 @@ export function ProjectBoard({ cwd, taskId, chats, call, onOpenSession, catalog,
     if (taskId) setSettingsOpen(false);
   }, [taskId]);
 
+  // Each opening of a ticket opens its parents once, so its card shows; the person can close them again.
+  const revealed = useRef<unknown>(null);
+  useEffect(() => {
+    if (selected === null || selected === undefined) revealed.current = null;
+    if (!board || selected === null || selected === undefined || sameId(revealed.current, selected)) return;
+    revealed.current = selected;
+    const chain = ancestorsOf(board.tasks.map((task) => ({ id: String(task.id), parent: parentOf(task) })), String(selected));
+    if (chain.length) setOpenParents((current) => (chain.every((id) => current.has(id)) ? current : new Set([...current, ...chain])));
+  }, [selected, board]);
+
   useEffect(() => {
     if (!taskId || selected !== taskId || !board || scrolledTask.current === taskId) return;
-    const card = document.querySelector(".board-card.is-selected");
+    const card = document.querySelector(".board-card.is-selected, .board-row.is-selected");
     if (!card) return;
     scrolledTask.current = taskId;
     card.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [taskId, selected, board]);
+  }, [taskId, selected, board, openParents]);
 
   // Before the board paints, so it never shows in the source's order with its hidden columns.
   const loadedSettings = board?.settings;
@@ -413,6 +452,20 @@ export function ProjectBoard({ cwd, taskId, chats, call, onOpenSession, catalog,
     }
   }
 
+  function changeFilters(change: (current: BoardFilters) => Partial<BoardFilters>) {
+    setKeptFilters((kept) => {
+      const current = kept?.boardKey === boardKey ? kept.filters : readFilters(boardKey);
+      return { boardKey, filters: { ...current, ...change(current) } };
+    });
+  }
+
+  useEffect(() => {
+    if (!keptFilters) return;
+    try {
+      localStorage.setItem(FILTERS_KEY + keptFilters.boardKey, JSON.stringify(keptFilters.filters));
+    } catch {}
+  }, [keptFilters]);
+
   function expand(next: boolean) {
     setExpanded(next);
     try {
@@ -443,7 +496,7 @@ export function ProjectBoard({ cwd, taskId, chats, call, onOpenSession, catalog,
     const others = (labels: BoardLabel[] | null | undefined) => (labels || []).filter((item) => !sameId(item.id, label.id));
     setBoard((current) => current && { ...current, labels: others(current.labels), tasks: current.tasks.map((task) => ({ ...task, labels: others(task.labels) })) });
     setDetail((current) => (current?.task ? { ...current, task: { ...current.task, labels: others(current.task.labels) } } : current));
-    setLabelFilter((list) => list.filter((title) => title !== label.title));
+    changeFilters((current) => ({ labels: current.labels.filter((title) => title !== label.title) }));
     setNewLabels(others);
   }
 
@@ -556,8 +609,6 @@ export function ProjectBoard({ cwd, taskId, chats, call, onOpenSession, catalog,
     if (labelOn.size && !(task.labels || []).some((label) => labelOn.has(label.title))) return false;
     return !typeFilter || typeKey(task) === typeFilter;
   });
-  // The board's own address names it, so folders bound to the same board share the pick.
-  const boardKey = textOf(board.url) || cwd;
   const person = picked?.boardKey === boardKey ? picked.person : readPerson(boardKey);
   const personId = canDo(board, "assignees") ? person?.id ?? null : null;
   const shown = filtered.filter((task) => personMatch(assigned(task), personId, me));
@@ -582,13 +633,19 @@ export function ProjectBoard({ cwd, taskId, chats, call, onOpenSession, catalog,
   };
   // A collapsed column shows no cards, so the arrow keys pass over it and a card dropped on it goes to its end.
   const lanesCards = lanes.map((column) => (settingsOf(column)?.collapsed ? [] : hideCollapsed(nestedIn(shown, column), openParents)));
-  const grid = lanesCards.map((cards) => cards.map((card) => card.id));
+  const rows = mode === "list" ? listRows(shown, lanes, openParents) : [];
+  const grid = mode === "list" ? [rows.map((row) => row.id)] : lanesCards.map((cards) => cards.map((card) => card.id));
   const parentBadge = (task: BoardTask) => {
     const parent = parentOf(task);
     const found = parent === null ? undefined : board.tasks.find((item) => String(item.id) === parent);
     return found ? cardBadge(board, found) : parent === null ? null : cardBadge(board, { id: parent });
   };
   const visible = grid.flat();
+  const toggleParent = (id: string) => setOpenParents((current) => {
+    const next = new Set(current);
+    if (!next.delete(id)) next.add(id);
+    return next;
+  });
   const tabStop = [focusId, selected === null || selected === undefined ? null : String(selected)].find((id) => id !== null && visible.includes(id)) ?? visible[0] ?? null;
   const everyone = boardPeople(board);
   const types = boardTypes(board);
@@ -596,6 +653,27 @@ export function ProjectBoard({ cwd, taskId, chats, call, onOpenSession, catalog,
   const myself = everyone.find((item) => item.id === me);
   const others = everyone.filter((item) => item.id !== me);
   if (person && person.id !== "me" && person.id !== "none" && !others.some((item) => item.id === person.id)) others.push(person);
+
+  const modeMenu = (
+    <span className="board-mode-switch" data-mode={mode}>
+      {([["columns", "Columns", <ColumnsIcon key="columns" />], ["list", "List", <ListIcon key="list" />]] as const).map(([value, label, icon]) => (
+        <button
+          key={value}
+          type="button"
+          className="icon"
+          title={label}
+          aria-label={label}
+          aria-pressed={mode === value}
+          onClick={() => {
+            setMode(value);
+            saveMode(cwd, value);
+          }}
+        >
+          {icon}
+        </button>
+      ))}
+    </span>
+  );
 
   return (
     <div className="board" data-testid="board">
@@ -642,19 +720,19 @@ export function ProjectBoard({ cwd, taskId, chats, call, onOpenSession, catalog,
               options={[{ value: null, label: "Any type" }, ...types.map((type) => ({ value: type.value, label: type.value, type: type.icon }))]}
               onToggle={() => setQuickMenu((current) => (current === "type" ? null : "type"))}
               onPick={(value) => {
-                setTypeFilter(value);
+                changeFilters(() => ({ type: value }));
                 setQuickMenu(null);
               }}
             />
           ) : null}
           {statusFilter.map((key) => (
-            <button key={keyOf(key)} type="button" className="board-chip" onClick={() => setStatusFilter((list) => toggleValue(list, key))}>
+            <button key={keyOf(key)} type="button" className="board-chip" onClick={() => changeFilters((current) => ({ status: toggleValue(current.status, key) }))}>
               {nodeOf(key)}
               <span aria-hidden="true">×</span>
             </button>
           ))}
           {labelFilter.map((title) => (
-            <button key={keyOf(title)} type="button" className="board-chip" onClick={() => setLabelFilter((list) => toggleValue(list, title))}>
+            <button key={keyOf(title)} type="button" className="board-chip" onClick={() => changeFilters((current) => ({ labels: toggleValue(current.labels, title) }))}>
               {nodeOf(title)}
               <span aria-hidden="true">×</span>
             </button>
@@ -666,6 +744,7 @@ export function ProjectBoard({ cwd, taskId, chats, call, onOpenSession, catalog,
           ) : null}
           <span className="board-spacer" />
           <span className="board-count">{shown.length === 1 ? "1 ticket" : `${shown.length} tickets`}</span>
+          {modeMenu}
           <button
             type="button"
             className={reloading ? "icon board-reload is-busy" : "icon board-reload"}
@@ -696,7 +775,7 @@ export function ProjectBoard({ cwd, taskId, chats, call, onOpenSession, catalog,
                       <input
                         type="checkbox"
                         checked={statusFilter.includes(key)}
-                        onChange={() => setStatusFilter((list) => toggleValue(list, key))}
+                        onChange={() => changeFilters((current) => ({ status: toggleValue(current.status, key) }))}
                       />
                       <i style={{ background: columnTone(column) }} />
                       {nodeOf(column.title)}
@@ -714,7 +793,7 @@ export function ProjectBoard({ cwd, taskId, chats, call, onOpenSession, catalog,
                       <input
                         type="checkbox"
                         checked={labelFilter.includes(label.title)}
-                        onChange={() => setLabelFilter((list) => toggleValue(list, label.title))}
+                        onChange={() => changeFilters((current) => ({ labels: toggleValue(current.labels, label.title) }))}
                       />
                       <i style={{ background: cssValue(label.color || "var(--faint)") }} />
                       {nodeOf(label.title)}
@@ -737,7 +816,7 @@ export function ProjectBoard({ cwd, taskId, chats, call, onOpenSession, catalog,
             </section>
             <div className="board-filter-foot">
               <label>
-                <input type="checkbox" checked={hideEmpty} onChange={(event) => setHideEmpty(event.target.checked)} />
+                <input type="checkbox" checked={hideEmpty} onChange={(event) => changeFilters(() => ({ hideEmpty: event.target.checked }))} />
                 Hide empty columns
               </label>
               <button
@@ -745,9 +824,7 @@ export function ProjectBoard({ cwd, taskId, chats, call, onOpenSession, catalog,
                 className="text-button"
                 disabled={!filterCount}
                 onClick={() => {
-                  setStatusFilter([]);
-                  setLabelFilter([]);
-                  setHideEmpty(false);
+                  changeFilters(() => ({ status: [], labels: [], hideEmpty: false }));
                 }}
               >
                 Clear
@@ -758,7 +835,27 @@ export function ProjectBoard({ cwd, taskId, chats, call, onOpenSession, catalog,
       </div>
       {board.truncated ? <p className="board-note">{`Showing the first ${board.tasks.length} tickets.`}</p> : null}
       <div className="board-frame">
-        <div className="board-columns">
+        {mode === "list" ? (
+          <BoardList
+            board={arranged}
+            rows={rows.map((row) => ({ ...row, running: cardRunning(row.task, tickets, working), threads: threadCount(row.task.id, tickets) }))}
+            now={now}
+            selected={(task) => sameId(selected, task.id)}
+            tabStop={tabStop}
+            openParents={openParents}
+            refusals={refusals}
+            parentBadge={parentBadge}
+            onToggle={toggleParent}
+            onDismiss={dismissRefusal}
+            onOpen={(task) => choose(task.id)}
+            onFocus={setFocusId}
+            onArrow={(id, key) => focusCard(nextCard(grid, id, key))}
+            onMenu={(task, x, y) => {
+              choose(task.id);
+              setMenu({ id: task.id, x, y });
+            }}
+          />
+        ) : <div className="board-columns">
           {lanes.map((column, lane) => {
             const nested = lanesCards[lane] ?? [];
             const cards = nested.map((card) => card.task);
@@ -853,11 +950,7 @@ export function ProjectBoard({ cwd, taskId, chats, call, onOpenSession, catalog,
                           tabStop={id === tabStop}
                           parent={parentAway ? parentBadge(task) : null}
                           subtasksOpen={children ? openParents.has(id) : null}
-                          onToggleSubtasks={() => setOpenParents((current) => {
-                            const next = new Set(current);
-                            if (!next.delete(id)) next.add(id);
-                            return next;
-                          })}
+                          onToggleSubtasks={() => toggleParent(id)}
                           ghost={ghost}
                           running={cardRunning(task, tickets, working)}
                           threads={threadCount(task.id, tickets)}
@@ -949,7 +1042,7 @@ export function ProjectBoard({ cwd, taskId, chats, call, onOpenSession, catalog,
               </section>
             );
           })}
-        </div>
+        </div>}
         {settingsPresence.mounted ? (
           <div className={settingsOpen ? "ticket-dock is-settings" : "ticket-dock is-settings is-leaving"} inert={!settingsOpen}>
             <BoardSettingsPane
@@ -1479,16 +1572,6 @@ function BoardSkeleton() {
         ))}
       </div>
     </div>
-  );
-}
-
-function ThreadMark({ count }: { count: number }) {
-  const label = count === 1 ? "1 chat" : `${count} chats`;
-  return (
-    <span className="board-link" role="img" aria-label={label} title={label} data-testid="ticket-threads">
-      <LinkIcon />
-      <span>{count}</span>
-    </span>
   );
 }
 

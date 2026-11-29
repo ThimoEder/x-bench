@@ -442,7 +442,8 @@ export function createFakeAgent(dialect: FakeDialect, store: FakeStore, { send, 
           const doc = (content: string) => update(sessionId, { sessionUpdate: "plan_update", plan: { type: "markdown", planId: "plan-item-1", content } });
           doc("1. Read the notes");
           doc("1. Read the notes\n2. Write the summary");
-          update(sessionId, { sessionUpdate: "plan", entries: [{ content: "Read the notes", status: "completed", priority: "medium" }, { content: "Write the summary", status: "in_progress", priority: "medium" }] });
+          const entries = [{ content: "Read the notes", status: "completed", priority: "medium" }, { content: "Write the summary", status: "in_progress", priority: "medium" }];
+          update(sessionId, { sessionUpdate: "plan_update", plan: { type: "items", planId: "codex-structured-plan", entries } });
           reply(message.id, { stopReason: "end_turn" });
           idle(sessionId);
           return;

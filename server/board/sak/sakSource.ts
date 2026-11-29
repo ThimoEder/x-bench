@@ -34,7 +34,7 @@ function sakRules(_binding: SakBinding, ticket: BoardTicket | null | undefined, 
   const moves = movesFor(SAK_COLUMNS, settings);
   return ruleText([
     toolsRule("a board", "the SAK token", "SAK"),
-    createRule(moves.create?.title ?? "open"),
+    createRule(moves.create?.title ?? "open", "Markdown"),
     editRule(),
     commentRule(),
     ...startRule(moves.start),
@@ -49,4 +49,4 @@ function sakRules(_binding: SakBinding, ticket: BoardTicket | null | undefined, 
   ], ticket);
 }
 
-export const sakSource = { binding: sakBinding, rules: sakRules };
+export const sakSource = { binding: sakBinding, rules: sakRules, boardId: (binding: SakBinding) => String(binding.projectId) };

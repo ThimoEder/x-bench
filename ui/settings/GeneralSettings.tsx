@@ -94,6 +94,11 @@ export function GeneralSettings({ providers, app, call }: { providers: ProviderV
         {providers.map((provider) => (
           <FollowUpField key={provider.id} provider={provider} />
         ))}
+        {call && app ? (
+          <div className="routine-switches">
+            <PlanToolSwitch app={app} call={call} />
+          </div>
+        ) : null}
       </section>
       <section className={dictation ? "provider-block" : "provider-block is-off"}>
         <header className="provider-head">
@@ -150,17 +155,6 @@ export function GeneralSettings({ providers, app, call }: { providers: ProviderV
             <KeepAwakeSwitch app={app} call={call} />
           </div>
           <p className="provider-hint">Every X Bench window on this Mac shares this setting. The Routines page has the same switch.</p>
-        </section>
-      ) : null}
-      {call && app ? (
-        <section className="provider-block" data-testid="experimental-block">
-          <header className="provider-head">
-            <h3>Experimental</h3>
-          </header>
-          <div className="routine-switches">
-            <PlanToolSwitch app={app} call={call} />
-          </div>
-          <p className="provider-hint">Features still being tried out. They can change or go away.</p>
         </section>
       ) : null}
     </div>

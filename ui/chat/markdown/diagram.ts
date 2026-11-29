@@ -107,9 +107,12 @@ export function diagramConfig(theme: Theme, palette: Record<string, string> = {}
     theme: "base",
     darkMode: theme === "dark",
     themeVariables: palette,
+    themeCSS: DIAGRAM_CSS,
     secure: ["secure", "securityLevel", "startOnLoad", "maxTextSize", "suppressErrorRendering", "maxEdges", "htmlLabels", "dompurifyConfig", "theme", "themeVariables", "themeCSS", "darkMode"],
   };
 }
+
+const DIAGRAM_CSS = "text.journey-section { fill: var(--text); } .links > .link { mix-blend-mode: normal !important; }";
 
 // Mermaid's base theme derives its colours from a few variables. They come from the page's own tokens in
 // styles.css, so a diagram sits on its code panel like the code it replaces.
@@ -131,6 +134,14 @@ const PALETTE: Record<string, string> = {
   clusterBkg: "--card-2",
   clusterBorder: "--quiet",
   edgeLabelBackground: "--sidebar",
+  ...Object.fromEntries(
+    ["--status-active", "--ok", "--task", "--attention", "--danger", "--edit", "--notice", "--status-open"].flatMap((token, i) => [
+      [`git${i}`, token],
+      [`gitBranchLabel${i}`, "--sidebar"],
+    ]),
+  ),
+  commitLabelColor: "--text",
+  commitLabelBackground: "--chip",
 };
 
 function pagePalette(): Record<string, string> {

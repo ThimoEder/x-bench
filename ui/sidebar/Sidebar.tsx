@@ -5,6 +5,9 @@ import type { ApiCall } from "../launchToken.ts";
 import { UpdateCard, updateBridge, useWaitingUpdate } from "../updater/UpdateCard.tsx";
 import { visibleSessions } from "./archiveView.ts";
 import { ChatRow } from "./ChatRow.tsx";
+import { persistChatScope, readChatScope, scopedSessions } from "./chatScope.ts";
+import type { ChatScope } from "./chatScope.ts";
+import { ChatScopeSwitch, useBottomHover } from "./ChatScopeSwitch.tsx";
 import { GearMenu } from "./GearMenu.tsx";
 import { DragGhost, ProjectSection } from "./ProjectSection.tsx";
 import { isGroup, shownRows } from "./projectRows.ts";
@@ -69,6 +72,8 @@ export const Sidebar = memo(function Sidebar({ snapshot, busy, onNew, onOpen, on
   const [updates] = useState(updateBridge);
   const waitingUpdate = useWaitingUpdate(updates);
   const [updateOpen, setUpdateOpen] = useState(false);
+  const [scope, setScope] = useState<ChatScope>(readChatScope);
+  const { shown: scopeShown, ...scopeHover } = useBottomHover();
   const boards = new Set(snapshot.tickets?.boards ?? []);
   const working = new Set(snapshot.working ?? []);
   const attention = new Set(snapshot.attention ?? []);
@@ -84,7 +89,10 @@ export const Sidebar = memo(function Sidebar({ snapshot, busy, onNew, onOpen, on
   const pattern = needle ? new RegExp(`(${needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "i") : null;
   const matching = <T extends { title: string }>(list: T[]) => (pattern ? list.filter((session) => pattern.test(session.title)) : list);
   const visibleChats = matching(visibleSessions(chats, showArchived));
-  const listed = projects.map((project) => ({ project, sessions: matching(visibleSessions(project.sessions, showArchived)) })).filter(({ sessions }) => !needle || sessions.length);
+  const openIds = new Set(shownIds ?? (snapshot.open ?? []).map((session) => session.id));
+  const listed = projects
+    .map((project) => ({ project, sessions: scopedSessions(matching(visibleSessions(project.sessions, showArchived)), scope, snapshot.tickets?.bySession, openIds) }))
+    .filter(({ sessions }) => (!needle && scope === "all") || sessions.length);
   const surface = snapshot.surface === "chat" ? "chat" : "builder";
   const chatting = surface === "chat";
   const builderWaiting = chatting && (snapshot.attention ?? []).some((id) => !runIds.has(id) && !chats.some((session) => session.id === id));
@@ -129,7 +137,7 @@ export const Sidebar = memo(function Sidebar({ snapshot, busy, onNew, onOpen, on
     attention,
     working,
     unread,
-    openIds: new Set(shownIds ?? (snapshot.open ?? []).map((session) => session.id)),
+    openIds,
     tickets: snapshot.tickets?.bySession,
     queues: snapshot.queues,
     providers: snapshot.providers || NO_PROVIDERS,
@@ -164,55 +172,60 @@ export const Sidebar = memo(function Sidebar({ snapshot, busy, onNew, onOpen, on
         {onOpenRoutines ? <RoutinesButton routines={snapshot.routines} runIds={runIds} unread={unread} open={Boolean(routinesOpen)} onOpen={onOpenRoutines} /> : null}
         {onOpenNeeds ? <NeedsYouButton count={snapshot.needsYou?.length ?? 0} open={Boolean(needsOpen)} onOpen={onOpenNeeds} /> : null}
         <SearchRow search={search} chatting={chatting} busy={busy} onNew={() => (chatting ? onStartChat?.() : onNew())} />
-        <div
-          className="sidebar-scroll"
-          onKeyDown={(event) => {
-            if (event.key !== "Escape" || !search.searchOpen) return;
-            if ((event.target as Element).closest(".session-menu, input")) return;
-            search.closeSearch();
-          }}
-        >
-          {chatting ? (
-            <>
-              {builderWaiting ? (
-                <button type="button" className="builder-wait" onClick={() => onSurface?.("builder")}>
-                  <span className="status-dot attention" aria-hidden="true" />
-                  Builder needs a decision
-                </button>
-              ) : null}
-              {visibleChats.length ? (
-                <ul className="chat-list">
-                  {visibleChats.map((session) => (
-                    <ChatRow key={session.id} project={null} session={session} list={list} />
-                  ))}
-                </ul>
-              ) : (
-                <p className="muted sidebar-empty">{needle ? "No chats match." : "No chats yet."}</p>
-              )}
-            </>
-          ) : projects.length === 0 ? (
-            <p className="muted sidebar-empty">No sessions yet.</p>
-          ) : needle && !listed.length ? (
-            <p className="muted sidebar-empty">No sessions match.</p>
-          ) : null}
-          {chatting
-            ? null
-            : listed.map(({ project, sessions }) => (
-                <ProjectSection
-                  key={project.cwd}
-                  project={project}
-                  sessions={sessions}
-                  searching={Boolean(needle)}
-                  boarded={boards.has(project.cwd)}
-                  busy={busy}
-                  dragging={dragging}
-                  list={list}
-                  onChat={onChat}
-                  onOpenProject={onOpenProject}
-                  onCreateBoard={onCreateBoard}
-                  onRemoveBoard={onRemoveBoard}
-                />
-              ))}
+        <div className="sidebar-list" {...scopeHover}>
+          <div
+            className="sidebar-scroll"
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || !search.searchOpen) return;
+              if ((event.target as Element).closest(".session-menu, input")) return;
+              search.closeSearch();
+            }}
+          >
+            {chatting ? (
+              <>
+                {builderWaiting ? (
+                  <button type="button" className="builder-wait" onClick={() => onSurface?.("builder")}>
+                    <span className="status-dot attention" aria-hidden="true" />
+                    Builder needs a decision
+                  </button>
+                ) : null}
+                {visibleChats.length ? (
+                  <ul className="chat-list">
+                    {visibleChats.map((session) => (
+                      <ChatRow key={session.id} project={null} session={session} list={list} />
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="muted sidebar-empty">{needle ? "No chats match." : "No chats yet."}</p>
+                )}
+              </>
+            ) : projects.length === 0 ? (
+              <p className="muted sidebar-empty">No sessions yet.</p>
+            ) : needle && !listed.length ? (
+              <p className="muted sidebar-empty">No sessions match.</p>
+            ) : scope === "tickets" && !listed.length ? (
+              <p className="muted sidebar-empty">No ticket chats yet.</p>
+            ) : null}
+            {chatting
+              ? null
+              : listed.map(({ project, sessions }) => (
+                  <ProjectSection
+                    key={project.cwd}
+                    project={project}
+                    sessions={sessions}
+                    searching={Boolean(needle)}
+                    boarded={boards.has(project.cwd)}
+                    busy={busy}
+                    dragging={dragging}
+                    list={list}
+                    onChat={onChat}
+                    onOpenProject={onOpenProject}
+                    onCreateBoard={onCreateBoard}
+                    onRemoveBoard={onRemoveBoard}
+                  />
+                ))}
+          </div>
+          {chatting ? null : <ChatScopeSwitch scope={scope} shown={scopeShown} onScope={(next) => setScope(persistChatScope(next))} />}
         </div>
         <div className="sidebar-foot">
           {updates && updateOpen ? <UpdateCard bridge={updates} running={new Set([...working, ...attention]).size} onClose={() => setUpdateOpen(false)} /> : null}

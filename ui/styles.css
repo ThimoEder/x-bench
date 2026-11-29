@@ -517,6 +517,35 @@ input, textarea, select {
   .dock-rail:active > .dock-rail-thumb { scale: none; }
 }
 
+.sidebar-list { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.sidebar-list .sidebar-scroll { padding-bottom: 60px; }
+
+.scope-switch.surface-switch {
+  top: auto;
+  bottom: 10px;
+  translate: -50% 0;
+  z-index: 2;
+  background: color-mix(in srgb, var(--sunken) 80%, transparent);
+  backdrop-filter: blur(16px) saturate(1.4);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.25), inset 0 0 0 1px var(--line);
+  transition: opacity 220ms ease, translate 420ms var(--spring);
+}
+
+.scope-switch.surface-switch button svg { width: 15px; height: 15px; }
+.scope-switch.surface-switch.is-hidden:not(:has(:focus-visible)) { opacity: 0; translate: -50% 14px; pointer-events: none; }
+
+@media (max-width: 640px) {
+  /* Left-aligned, so it does not stack centred over the footer's Chat/Builder switch. */
+  .scope-switch.surface-switch { left: 0.75rem; translate: 0 0; }
+  .scope-switch.surface-switch.is-hidden:not(:has(:focus-visible)) { translate: 0 14px; }
+  .scope-switch.surface-switch button { width: 48px; height: 36px; }
+  .scope-switch.surface-switch button svg { width: 18px; height: 18px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scope-switch.surface-switch { transition: none; }
+}
+
 .brand-name {
   justify-self: start;
   display: flex;
@@ -806,7 +835,20 @@ button.brand-usage[data-level="high"]:hover { color: var(--danger); }
   min-height: 0;
   margin-top: 0.35rem;
   padding-bottom: 18px;
-  mask-image: linear-gradient(transparent, #000 10px, #000 calc(100% - 26px), transparent);
+  mask-image: linear-gradient(transparent, #000 var(--sidebar-fade-top), #000 calc(100% - 26px), transparent);
+  animation: sidebar-fade-top linear both;
+  animation-timeline: scroll(self);
+  animation-range: 0 10px;
+}
+
+@property --sidebar-fade-top {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes sidebar-fade-top {
+  to { --sidebar-fade-top: 10px; }
 }
 
 .sidebar-foot {
@@ -6993,11 +7035,35 @@ button.voice .voice-dot {
 .board-spacer { flex: 1; }
 
 .board-count {
+  padding: 0 6px;
   color: var(--faint);
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+
+.board-mode-switch {
+  position: relative;
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--hover);
+}
+.board-mode-switch::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: var(--card);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.18), inset 0 0 0 1px var(--line);
+  transition: transform 0.2s ease;
+}
+.board-mode-switch[data-mode="list"]::before { transform: translateX(28px); }
+.board-mode-switch button.icon { position: relative; width: 28px; height: 28px; }
+.board-mode-switch button.icon:is(:hover, [aria-pressed="true"]) { background: transparent; color: var(--text); }
 
 .board-reload.is-busy svg { animation: task-spin 0.8s linear infinite; }
 
@@ -7100,6 +7166,81 @@ button.voice .voice-dot {
   overflow: auto;
   padding: 0 20px 18px;
 }
+
+.board-list {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 0 20px 18px;
+}
+
+.board-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-radius: 14px;
+  background: var(--sidebar);
+  box-shadow: inset 0 0 0 1px var(--wash);
+  overflow: hidden;
+}
+
+.board-row {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  column-gap: 6px;
+  row-gap: 2px;
+  padding: 7px 14px 8px calc(10px + var(--depth, 0) * 22px);
+  cursor: pointer;
+}
+
+.board-row + .board-row { box-shadow: inset 0 1px 0 var(--line); }
+.board-row:hover { background: var(--hover); }
+.board-row.is-selected { background: var(--raise-2); }
+.board-row:focus { outline: none; }
+.board-row:focus-visible { box-shadow: inset 0 0 0 1.5px var(--line-strong); }
+
+.board-twist {
+  grid-row: 1;
+  align-self: center;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  color: var(--faint);
+}
+
+.board-twist:hover { background: var(--hover); color: var(--text); }
+.board-twist svg { transition: transform 0.15s ease; transform: rotate(-90deg); }
+.board-twist.is-open svg { transform: none; }
+
+.board-row-head,
+.board-row-meta,
+.board-row .board-refusal { grid-column: 2; }
+
+.board-row-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.board-row-head strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; font-weight: 600; }
+.board-row-id { flex: none; color: var(--faint); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.board-row-head .board-key-end { align-self: center; margin-left: auto; color: var(--faint); font-size: 12px; }
+
+.board-row-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--faint);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.board-row-meta > * { flex: none; display: inline-flex; align-items: center; gap: 5px; }
+.board-row-meta i { width: 8px; height: 8px; border-radius: 50%; }
+.board-row-column { text-transform: capitalize; }
+.board-row-meta .board-pill { height: 17px; padding: 0 7px; font-size: 11px; }
+.board-row-meta time { margin-left: auto; padding-left: 8px; }
+.board-row .board-refusal { margin-top: 4px; }
 
 .board-column {
   flex: 0 0 var(--column);
@@ -7290,7 +7431,7 @@ button.icon.board-settings-open { width: 30px; height: 30px; margin-right: -12px
 @container board (width >= 760px) {
   .ticket-dock.is-settings { width: var(--settings-w); }
 
-  .board-frame:has(> .ticket-dock.is-settings:not(.is-leaving)) > .board-columns,
+  .board-frame:has(> .ticket-dock.is-settings:not(.is-leaving)) > :is(.board-columns, .board-list),
   .board:has(> .board-frame > .ticket-dock.is-settings:not(.is-leaving)) > :is(.board-bar, .board-note) { margin-right: calc(var(--settings-w) + var(--pane-gap)); }
 }
 
@@ -7436,7 +7577,9 @@ button.board-subtasks svg:last-child { transition: transform 0.15s ease; transfo
 button.board-subtasks.is-open svg:last-child { transform: none; }
 
 @media (prefers-reduced-motion: reduce) {
-  button.board-subtasks svg:last-child { transition: none; }
+  button.board-subtasks svg:last-child,
+  .board-twist svg { transition: none; }
+  .board-mode-switch::before { transition: none; }
 }
 
 .board-drop {
@@ -7817,6 +7960,7 @@ button.ticket-status svg { opacity: 0.6; }
 .ticket-menu-check { margin-left: auto; color: var(--text); display: inline-flex; }
 
 .quick-menu { min-width: 250px; }
+.board-spacer ~ .ticket-anchor > .quick-menu { left: auto; right: 0; transform-origin: top right; }
 .quick-menu-list { max-height: 300px; overflow-y: auto; }
 .quick-menu-hint { color: var(--faint); font-size: 12.5px; font-weight: 450; overflow: hidden; text-overflow: ellipsis; }
 .quick-menu-count { margin-left: auto; padding-left: 12px; color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -8541,7 +8685,7 @@ button.ticket-new-chat {
     width: var(--ticket-w);
   }
 
-  .board-frame:has(> .ticket-dock:not(.is-leaving)) > .board-columns,
+  .board-frame:has(> .ticket-dock:not(.is-leaving)) > :is(.board-columns, .board-list),
   .board:has(> .board-frame > .ticket-dock:not(.is-leaving)) > :is(.board-bar, .board-note) { margin-right: calc(var(--ticket-w) + var(--pane-gap)); }
 }
 
@@ -8553,10 +8697,11 @@ button.ticket-new-chat {
 
 @media (prefers-reduced-motion: no-preference) {
   .board-columns,
+  .board-list,
   .board > :is(.board-bar, .board-note),
   .desk-column > .workspace-bar { transition: margin-right 0.35s var(--spring-soft); }
 
-  .board-frame:has(> .ticket-dock:not(.is-leaving)) > .board-columns,
+  .board-frame:has(> .ticket-dock:not(.is-leaving)) > :is(.board-columns, .board-list),
   .board:has(> .board-frame > .ticket-dock:not(.is-leaving)) > :is(.board-bar, .board-note),
   .desk-column:has(> .board > .board-frame > .ticket-dock:not(.is-leaving)) > .workspace-bar { transition: none; }
 }
@@ -8615,6 +8760,11 @@ button.ticket-new-chat {
 
   .board-columns { scroll-snap-type: x mandatory; scroll-padding-inline: 1rem; }
   .board-column { flex-basis: min(var(--column), 82%); scroll-snap-align: start; }
+
+  .board-list { padding: 0 12px 14px; }
+  .board-row { padding-top: 9px; padding-bottom: 10px; }
+  .board-row-head strong { font-size: 14.5px; }
+  .board-twist { width: 28px; height: 28px; margin: -5px 0 -5px -5px; }
 
   .ticket-back { display: flex; }
   .ticket-crumb-end .ticket-close { display: none; }
@@ -10647,6 +10797,8 @@ p.routine-hint { margin: -4px 0 12px; }
 .queue-prompt.is-edited { color: var(--accent); }
 /* The main chat has no prompt to edit, and its menus line up with the tickets'. */
 .queue-plan li:first-child .queue-model { margin-right: 30px; }
+.sheet.queue-sheet { overflow-y: auto; }
+.queue-plan .option-list { top: calc(100% + 8px); bottom: auto; left: auto; right: 0; transform-origin: top right; }
 .ticket-run-queue { margin-left: 8px; }
 
 .folder.is-drop .folder-row,

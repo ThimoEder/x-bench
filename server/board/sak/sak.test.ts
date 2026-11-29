@@ -392,6 +392,7 @@ test("a board request pages until the total is covered", async () => {
     await handleBoard({ method: "GET" }, {}, new URL(`/api/board/board?cwd=${encodeURIComponent(root)}`, "http://127.0.0.1"), {}, kit.ctx);
     assert.equal(kit.sent[0]?.status, 200);
     assert.equal(list(at(kit.sent[0]?.body, "tasks")).length, 250);
+    assert.equal(at(kit.sent[0]?.body, "key"), "sak:7");
     assert.equal(existsSync(path.join(root, "saved")), false);
     assert.equal(at(kit.sent[0]?.body, "truncated"), false);
     assert.deepEqual(list(at(kit.sent[0]?.body, "columns")).map((column) => at(column, "value")), ["open", "active", "review", "done", null]);

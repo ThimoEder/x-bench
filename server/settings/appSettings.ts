@@ -1,4 +1,4 @@
-// settings.json: { "keepAwake": false, "planTool": false }. Settings of the app itself that the host acts on, shared by every host on
+// settings.json: { "keepAwake": false, "planTool": true }. Settings of the app itself that the host acts on, shared by every host on
 // the same home. The page's own preferences stay in its localStorage.
 
 import { z } from "zod";
@@ -6,11 +6,11 @@ import { watchedJson } from "../jsonFile.ts";
 
 export interface AppSettings {
   keepAwake: boolean;
-  // Experimental: agents keep a step list with the host's update_plan tool.
+  // Agents keep a step list with the host's update_plan tool.
   planTool: boolean;
 }
 
-const DEFAULTS: AppSettings = { keepAwake: false, planTool: false };
+const DEFAULTS: AppSettings = { keepAwake: false, planTool: true };
 
 const SettingsFile = z.object({
   keepAwake: z.boolean().catch(DEFAULTS.keepAwake).default(DEFAULTS.keepAwake),

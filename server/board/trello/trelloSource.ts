@@ -71,7 +71,7 @@ function trelloRules(binding: TrelloBinding, ticket: BoardTicket | null | undefi
   return ruleText([
     toolsRule("a Trello board", "the Trello connection", "Trello"),
     `The columns on this board are its Trello lists. Read their names with the ${BOARD_TOOLS.read} tool.`,
-    createRule(moves.create?.title ?? (open || "the board's first list")),
+    createRule(moves.create?.title ?? (open || "the board's first list"), "Markdown"),
     editRule(),
     commentRule(),
     `Move a ticket with the ${BOARD_TOOLS.move} tool. status is a column name or a list id.`,
@@ -86,4 +86,4 @@ function trelloRules(binding: TrelloBinding, ticket: BoardTicket | null | undefi
   ], ticket);
 }
 
-export const trelloSource = { binding: trelloBinding, rules: trelloRules };
+export const trelloSource = { binding: trelloBinding, rules: trelloRules, boardId: (binding: TrelloBinding) => binding.boardId };

@@ -46,7 +46,7 @@ function jiraRules(binding: JiraBinding, ticket: BoardTicket | null | undefined,
   return ruleText([
     toolsRule("a Jira board", "the Jira connection", "Jira"),
     `The columns on this board are its Jira board columns. Read their names with the ${BOARD_TOOLS.read} tool. A ticket id is its Jira key, such as APP-12.`,
-    createRule(moves.create?.title ?? "the first status of the project's workflow"),
+    createRule(moves.create?.title ?? "the first status of the project's workflow", "Jira wiki markup"),
     editRule(),
     commentRule(),
     `Move a ticket with the ${BOARD_TOOLS.move} tool. status is a column name. A move follows the Jira workflow, which can refuse it. When it does, tell the user what the tool answered and leave the ticket where it is.`,
@@ -63,4 +63,4 @@ function jiraRules(binding: JiraBinding, ticket: BoardTicket | null | undefined,
   ], ticket);
 }
 
-export const jiraSource = { binding: jiraBinding, rules: jiraRules };
+export const jiraSource = { binding: jiraBinding, rules: jiraRules, boardId: (binding: JiraBinding) => String(binding.boardId) };

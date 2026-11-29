@@ -41,6 +41,7 @@ export interface BoardView {
   capabilities?: unknown;
   source?: unknown;
   url?: unknown;
+  key?: unknown;
   columns: BoardColumn[];
   labels?: BoardLabel[] | null;
   tasks: BoardTask[];

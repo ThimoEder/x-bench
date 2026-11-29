@@ -37,7 +37,7 @@ import { answerCleanup, bindingFor, boundFolder, linksForTask, readTickets, tick
 import { hiddenInTicket, threadBrief, ticketTitle } from "./boardRules.ts";
 import { stripHiddenDeep } from "./boardText.ts";
 import { forgetSavedBoard, readSavedBoard, saveBoard } from "./savedBoards.ts";
-import { providerOf, type BoardBinding, type BoardProvider } from "./sources.ts";
+import { boardKey, providerOf, type BoardBinding, type BoardProvider } from "./sources.ts";
 import type { ChatActivity } from "../chat/workingChat.ts";
 import type { TicketId } from "./ticketId.ts";
 
@@ -248,7 +248,7 @@ async function routeBoard<Res>(
   }
   if (method === "GET" && pathname === "/api/board/board") {
     const { adapter, board, binding } = boardFor(adapters, folderOf(url.searchParams.get("cwd"), ctx), files, ctx);
-    const extras = { capabilities: adapter.capabilities, source: adapter.label, folder: board.folder };
+    const extras = { capabilities: adapter.capabilities, source: adapter.label, folder: board.folder, key: boardKey(binding) };
     // A local board loads as fast as its saved copy would.
     const savedBoards = adapter.capabilities.local ? undefined : files.savedBoards;
     // A saved board carries no activity stamp, so the load after it is a full one.

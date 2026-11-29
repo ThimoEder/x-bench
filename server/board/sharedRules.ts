@@ -63,8 +63,8 @@ export function doneRule(column: MoveColumn | null): string {
   return `A merge, or a commit on main, moves the ticket to ${column.title} when the work is clearly finished. ${moveWith(column)} If it is not clear that everything is finished, ask which column it should move to, and wait for the answer.`;
 }
 
-export function createRule(column: string): string {
-  return `Create a ticket only when the user mentions a ticket in the thread. An investigation does not get one on its own. Create it with the ${BOARD_TOOLS.create} tool. Write the description in the markup the board rules name, or else in Markdown: one or two sentences on what the work is and why it matters, the details as a list where there are several, and a Done when heading that says when it is done. The tool puts the ticket in ${column} and leaves this chat unlinked.`;
+export function createRule(column: string, markup: string): string {
+  return `Create a ticket only when the user mentions a ticket in the thread. An investigation does not get one on its own. Create it with the ${BOARD_TOOLS.create} tool. Write the description in ${markup}: one or two sentences on what the work is and why it matters, the details as a list where there are several, and a Done when heading that says when it is done. The tool puts the ticket in ${column} and leaves this chat unlinked.`;
 }
 
 export function editRule(): string {

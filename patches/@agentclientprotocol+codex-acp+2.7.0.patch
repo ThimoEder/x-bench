@@ -1,8 +1,8 @@
 diff --git a/node_modules/@agentclientprotocol/codex-acp/dist/index.js b/node_modules/@agentclientprotocol/codex-acp/dist/index.js
-index 5f73e89..b034ebb 100755
+index 31aee0b..c2ea185 100755
 --- a/node_modules/@agentclientprotocol/codex-acp/dist/index.js
 +++ b/node_modules/@agentclientprotocol/codex-acp/dist/index.js
-@@ -40855,7 +40855,7 @@ function normalizeMcpServer(server) {
+@@ -41189,7 +41189,7 @@ function normalizeMcpServer(server) {
      }
      case "http": {
        const http = server;
@@ -11,7 +11,7 @@ index 5f73e89..b034ebb 100755
      }
      case "acp":
        throw RequestError.invalidParams(void 0, "Codex doesn't support MCP ACP transport protocol");
-@@ -40876,7 +40876,9 @@ function toCodexMcpServerConfig(server) {
+@@ -41210,7 +41210,9 @@ function toCodexMcpServerConfig(server) {
      case "http":
        return {
          "url": server.url,
@@ -22,7 +22,7 @@ index 5f73e89..b034ebb 100755
        };
    }
  }
-@@ -41835,7 +41837,8 @@ var AgentMode = class _AgentMode {
+@@ -42116,7 +42118,8 @@ var AgentMode = class _AgentMode {
      {
        type: "workspaceWrite",
        writableRoots: [],
@@ -32,7 +32,7 @@ index 5f73e89..b034ebb 100755
        excludeTmpdirEnvVar: false,
        excludeSlashTmp: false
      },
-@@ -42243,14 +42246,24 @@ import { createHash } from "node:crypto";
+@@ -42540,14 +42543,24 @@ import { createHash } from "node:crypto";
  async function forkSession(request, additionalDirectories, dependencies, instructions) {
    await dependencies.refreshSkills(request.cwd, additionalDirectories);
    const lastTurnId = await resolveForkTurnId(request, dependencies.codexClient);
@@ -58,7 +58,7 @@ index 5f73e89..b034ebb 100755
      cwd: request.cwd,
      ...lastTurnId !== void 0 && { lastTurnId },
      modelProvider: await dependencies.getResumeModelProvider(),
-@@ -43073,6 +43086,7 @@ var CodexAcpClient = class _CodexAcpClient {
+@@ -43370,6 +43383,7 @@ var CodexAcpClient = class _CodexAcpClient {
        codexClient: this.codexClient,
        refreshSkills: (cwd, directories) => this.refreshSkills(cwd, directories),
        createSessionConfig: (cwd, directories, mcpServers) => this.createSessionConfig(cwd, directories, mcpServers),
@@ -66,7 +66,7 @@ index 5f73e89..b034ebb 100755
        getResumeModelProvider: () => this.getResumeModelProvider(),
        fetchAvailableModels: () => this.fetchAvailableModels(),
        createCurrentModelId: (models, model, reasoningEffort) => this.createModelId(models, model, reasoningEffort).toString(),
-@@ -48019,7 +48033,7 @@ var TitleGenerator = class {
+@@ -48319,7 +48333,7 @@ var TitleGenerator = class {
    }
    /**
     * Call when an explicit rename failed. A title that this generator dropped for that rename is generated
@@ -75,7 +75,7 @@ index 5f73e89..b034ebb 100755
     */
    retryAfterFailedRename() {
      if (!this.droppedForExplicitTitle) return;
-@@ -48037,13 +48051,13 @@ var TitleGenerator = class {
+@@ -48337,13 +48351,13 @@ var TitleGenerator = class {
      this.renameEchoResolve = null;
    }
    /**
@@ -91,7 +91,7 @@ index 5f73e89..b034ebb 100755
      if (this.generated) return;
      const src = this.getSessionTitleSource();
      if (src === "explicit" || src === "unknown") return;
-@@ -48056,7 +48070,7 @@ var TitleGenerator = class {
+@@ -48356,7 +48370,7 @@ var TitleGenerator = class {
    }
    /**
     * Resolves once the fire-and-forget generation started by
@@ -100,7 +100,7 @@ index 5f73e89..b034ebb 100755
     *
     * Generation renames the thread, which Codex echoes back as a
     * `session_info_update`. `session/load` has to finish replaying a session
-@@ -51605,14 +51619,14 @@ You have been logged out. Please try again.`);
+@@ -51907,14 +51921,14 @@ You have been logged out. Please try again.`);
        toolCallReports: this.clientDelivery.reports,
        openToolCalls: new CodexSessionToolCalls()
      };
@@ -117,7 +117,7 @@ index 5f73e89..b034ebb 100755
      this.installSessionState(sessionState, sessionMetadata.threadStatus);
      AcpV2Connection.of(this.connection)?.restoreForegroundState(sessionId, sessionMetadata.threadStatus?.type === "active");
      this.recovery?.markLoaded(sessionState, openGeneration);
-@@ -54824,6 +54838,7 @@ You have been logged out. Please try again.`);
+@@ -55138,6 +55152,7 @@ You have been logged out. Please try again.`);
                insertion?.onTurnAdopted?.();
              }
              onTurnStarted?.();
@@ -125,7 +125,7 @@ index 5f73e89..b034ebb 100755
            },
            () => this.promptShouldStop(params.sessionId, activePrompt),
            insertion?.clientUserMessageId
-@@ -54991,7 +55006,6 @@ You have been logged out. Please try again.`);
+@@ -55305,7 +55320,6 @@ You have been logged out. Please try again.`);
          true
        );
        const promptText = params.prompt.filter((b) => b.type === "text").map((b) => b.text).join(" ").trim();

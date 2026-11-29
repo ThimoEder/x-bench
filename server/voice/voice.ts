@@ -8,10 +8,12 @@ import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import type { OfflineRecognizerResult, OfflineStream } from "sherpa-onnx-node";
 
-// NVIDIA Parakeet TDT 0.6B v3, INT8, via sherpa-onnx. License: CC-BY-4.0.
+// Moondream's Parakeet Ultra (a post-training of NVIDIA Parakeet TDT 0.6B v3), INT8, via sherpa-onnx. License: CC-BY-4.0.
 export const MODEL_URL =
-  "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2";
-export const MODEL_NAME = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8";
+  "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8.tar.bz2";
+export const MODEL_NAME = "sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8";
+// The previous model's folder, deleted once the current model is in place.
+export const OLD_MODEL_NAME = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8";
 export const MAX_WAV_BYTES = 4 * 1024 * 1024;
 
 const MODEL_FILES = ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"];
@@ -211,6 +213,7 @@ export function createVoice(options: VoiceOptions): Voice {
             if (!weightsReady(partial)) throw new Error("Speech model download was incomplete");
             await fs.rm(dir, { recursive: true, force: true });
             await fs.rename(partial, dir);
+            await fs.rm(path.join(path.dirname(dir), OLD_MODEL_NAME), { recursive: true, force: true });
           } finally {
             await fs.rm(partial, { recursive: true, force: true }).catch(() => {});
           }

@@ -135,7 +135,7 @@ classDiagram
 | --- | --- | --- | --- |
 | Grok | `grok agent serve`, detached | ACP over a WebSocket with a per-start secret | `~/.grok` |
 | Claude | `@agentclientprotocol/claude-agent-acp`, pinned and patched, running Claude Code | ACP over stdio | Claude Code's config folder, optionally chosen in `~/.x-bench/claude.json` |
-| ChatGPT | `@agentclientprotocol/codex-acp`, pinned and patched, running `codex app-server` | ACP over stdio | `~/.codex` |
+| ChatGPT | `@agentclientprotocol/codex-acp` 2.7.0, pinned and patched, running `codex app-server` | ACP over stdio | `~/.codex` |
 
 The app never reads or stores a harness's tokens.
 
@@ -146,7 +146,7 @@ Under `npm run dev` the host spawns each adapter as the leader of its own proces
 | `bridge/acp.ts` | `AcpClient`: standard ACP methods, one reducer per session, the reconnect loop, held follow-ups. Providers extend it through protected hooks. |
 | `bridge/adapter.ts` | `AdapterClient`: what the Claude and Codex adapters on stdio share, such as sign-in state, notices and harness-started turns. |
 | `bridge/reducer.ts` | Pure `SessionState`: transcript, permissions, questions, plan, queue, mode, tools, background tasks, suggestion, usage, last error. |
-| `bridge/protocol.ts` | Standard `session/update` kinds to reducer events. |
+| `bridge/protocol.ts` | Standard `session/update` kinds to reducer events. Both ACP `plan` entries and structured `plan_update` items fill the step list; markdown `plan_update` fills the plan document. |
 | `bridge/tools.ts` | What a tool call does, in neutral facts: `role` (edit, shell, read, search, web, list, subagent, other), `path`, `command`, `query`, `label`, `background`, a subagent's type and an MCP tool's arguments. Each provider's `tools.ts` reads its harness's tool names and inputs into them, and the reducer runs that classifier on every tool call and permission. The page reads only the facts. `rawInput` is for the detail view. |
 | `bridge/elicitation.ts` | An agent's form (`elicitation/create`) to the fields the question card draws, and the answer back to the form's own fields. |
 | `bridge/rpc.ts`, `bridge/stdio.ts` | One JSON-RPC peer, and an agent on stdin and stdout. |
@@ -295,7 +295,7 @@ A route that acts on a session goes through `server/routeGuard.ts`: the session 
 | `remote` | Each remote tunnel's switch, state and address. |
 | `routines` | Every routine with its next run and newest runs, and which host runs the schedule. |
 | `queues` | Every queue run: its parent ticket, finish mode, slots, sidebar folder, main chat, and each sub-ticket's state, chat and pull request. |
-| `app` | Whether to keep the Mac awake, whether the experimental plan tool is on, and whether this host runs in the app. |
+| `app` | Whether to keep the Mac awake, whether the plan tool is on, and whether this host runs in the app. |
 | `reveal` | A session every page should open, from a click on a routine's notification. |
 
 ### Desk and surfaces
@@ -346,7 +346,7 @@ Colours are variables in `ui/styles.css`, one set per theme and appearance, pick
 
 | Piece | What it draws |
 | --- | --- |
-| `sidebar/Sidebar.tsx` | The sidebar's regions, title search, and the one menu open at a time (`sidebar/sidebarList.ts`), which closes once its row leaves the pages a project shows (`sidebar/projectRows.ts`). `ProjectSection.tsx` draws a project and its drag to reorder (`useProjectDrag.ts`), `FolderGroup.tsx` a folder of chats, and for a queue run's folder its progress, the Main tag and the tickets still queued, and `ChatRow.tsx` a chat with its marks and menu. |
+| `sidebar/Sidebar.tsx` | The sidebar's regions, title search, and the one menu open at a time (`sidebar/sidebarList.ts`), which closes once its row leaves the pages a project shows (`sidebar/projectRows.ts`). `ChatScopeSwitch.tsx` floats over the list's bottom edge and narrows the Builder's list to ticket chats and the chats open on the desk (`chatScope.ts`). `ProjectSection.tsx` draws a project and its drag to reorder (`useProjectDrag.ts`), `FolderGroup.tsx` a folder of chats, and for a queue run's folder its progress, the Main tag and the tickets still queued, and `ChatRow.tsx` a chat with its marks and menu. |
 | `chat/Transcript.tsx` | One pane: header, messages, queue, composer, `/btw` window. |
 | `chat/messages/MessageList.tsx` | The transcript, tool rows, page and app cards, and at its end the agent's waiting permission, question or plan as a card. Once answered, a receipt line takes the card's place; receipts live in the page (`chat/messages/receipts.ts`). |
 | `chat/composer/Composer.tsx` | The message box, attachments, mentions, slash commands, voice, model and mode menus. |
@@ -456,6 +456,8 @@ Capabilities cover notes, labels, label colors, label deletes, labels without a 
 
 Board settings sit on top of what a source sends, per bound folder, in `~/.x-bench/board-settings.json` (`board/boardSettings.ts`, kept by `board/boardSettingsFile.ts`): each column's order, hidden, collapsed and color, and the column each automatic move goes to (new ticket, work starts, pull request, merge). A move without a picked column goes to the first column with one of the names it looks for, such as In Progress or Done. The board load answers them as `settings`, `PUT` and `DELETE /api/board/settings` change them, and a change updates the rules of the folder's open chats. The page applies them in `arrangedBoard` (`ui/board/boardData.ts`) and edits them in a pane that takes the open ticket's dock (`ui/board/BoardSettings.tsx`) and from a column's header, which collapses the column into a strip. A source with `columnColors` paints its own lists, and on the others the color stays in the settings. The rules name a column only when the person picked it in the settings or its name is one a move looks for, and a ticket created without a column goes to the one picked for new tickets.
 
+The board shows as columns or as a list (`ui/board/BoardList.tsx`): one two-line row per ticket, last changed first, each sub-task under its parent from any column. The list draws the board the page already loaded, with the same filters, and leaves out what a ticket lacks. A switch in the board's bar picks the view, kept per folder in the page's `localStorage`.
+
 Every source reads and adds comments at `/api/board/tasks/<id>/comments`, straight from the board with nothing cached, and a ticket read carries them too. Every source keeps files on a ticket at `/api/board/tasks/<id>/files`, with Trello's and Jira's attachments mapped onto SAK's file shape. An upload is the file's bytes as `application/octet-stream` with `?name=`, up to 100 MiB, held in memory on its way to the source. A read passes its `Range` on, and the host serves the bytes from its own origin with `nosniff` and `Content-Security-Policy: sandbox`, so a file opened there runs no script. The ticket detail draws its description, note and comments as Markdown. On a board with `wikiMarkup`, the page first turns the text's wiki markup into Markdown (`ui/board/wikiMarkup.ts`), and the edit field keeps the text as the source wrote it. An embed of a file's own url, and on a board with `wikiMarkup` an embed by the file's name (`!shot.png!`), loads from that route (`ui/board/ticketEmbeds.ts`). The ticket's file list tells a clip from a picture, and a clip's route ends in a video extension the route ignores, so it plays in the video player.
 
 Boards and chats meet in six places:
@@ -472,7 +474,7 @@ Every string in a board API reply, and the board text in the board rules and a t
 
 ### Agent tools (MCP)
 
-The host serves one MCP server, `x_bench`, over Streamable HTTP at `/api/mcp/<key>` (`server/mcp/mcp.ts`). Each `session/new` and `session/load` gets a fresh key that names its session, so every tool call knows its chat. Tool groups plug in their tools and a line for the system prompt: `update_plan` (`server/chat/planTool.ts`), task suggestions, `offer_archive`, `chat_id`, the board (`server/board/boardTools.ts`), the browser, the simulators, `pr_status`, chat folders (`server/sidebar/folderTools.ts`), routines (`server/routines/routineTools.ts`) and queue runs (`server/queue/queueTools.ts`). Chats on the chat surface show no review dock and have no board, so their keys offer neither the browser, the simulator, the board tools nor `offer_archive`, and their prompt leaves out those lines. `update_plan` is experimental: a chat gets it when `planTool` in `~/.x-bench/settings.json` is on as the chat opens (Settings › General › Experimental). It keeps the session's step list in the host (`setPlan` on the ACP client), the same state an ACP `plan` update fills, so the composer shelf and the Plan tab show it and the transcript leaves out its rows. A subagent's call changes nothing, since the plan belongs to the main agent; its tool carries `_meta["anthropic/alwaysLoad"]` so Claude Code lists it upfront instead of behind tool search. While the setting is off, Claude Code starts with its own task tools turned on.
+The host serves one MCP server, `x_bench`, over Streamable HTTP at `/api/mcp/<key>` (`server/mcp/mcp.ts`). Each `session/new` and `session/load` gets a fresh key that names its session, so every tool call knows its chat. Tool groups plug in their tools and a line for the system prompt: `update_plan` (`server/chat/planTool.ts`), task suggestions, `offer_archive`, `chat_id`, the board (`server/board/boardTools.ts`), the browser, the simulators, `pr_status`, chat folders (`server/sidebar/folderTools.ts`), routines (`server/routines/routineTools.ts`) and queue runs (`server/queue/queueTools.ts`). Chats on the chat surface show no review dock and have no board, so their keys offer neither the browser, the simulator, the board tools nor `offer_archive`, and their prompt leaves out those lines. A chat gets `update_plan` when `planTool` in `~/.x-bench/settings.json` is on as the chat opens (Settings › General › Chats), which it is by default. It keeps the session's step list in the host (`setPlan` on the ACP client), the same state an ACP `plan` update fills, so the composer shelf and the Plan tab show it and the transcript leaves out its rows. A subagent's call changes nothing, since the plan belongs to the main agent; its tool carries `_meta["anthropic/alwaysLoad"]` so Claude Code lists it upfront instead of behind tool search. While the setting is off, Claude Code starts with its own task tools turned on.
 
 ```mermaid
 sequenceDiagram
@@ -537,7 +539,7 @@ The desktop app's Unity tab shows a running Unity Editor's Game view, without th
 
 ### Voice
 
-The composer records a WAV and posts it to `/api/transcribe`. `server/voice/voice.ts` transcribes it locally with sherpa-onnx and the Parakeet model. The model downloads only when the user agrees in `ui/voice/SpeechModel.tsx`: `POST /api/voice/download` returns at once, the page polls `GET /api/voice` for the state (missing, downloading, unpacking, loading, ready or error), and the archive unpacks into a `.partial` folder that moves into place only once its weights are complete. While a take records, `server/voice/quietVolume.ts` turns the Mac's output volume down.
+The composer records a WAV and posts it to `/api/transcribe`. `server/voice/voice.ts` transcribes it locally with sherpa-onnx and the Parakeet Ultra model, in `~/.x-bench/models/`. The model downloads only when the user agrees in `ui/voice/SpeechModel.tsx`: `POST /api/voice/download` returns at once, the page polls `GET /api/voice` for the state (missing, downloading, unpacking, loading, ready or error), and the archive unpacks into a `.partial` folder that moves into place only once its weights are complete. The previous model's folder (Parakeet TDT 0.6B v3) is deleted once the new one is in place. While a take records, `server/voice/quietVolume.ts` turns the Mac's output volume down.
 
 ### Remote access
 
@@ -673,7 +675,7 @@ The harnesses own the agents and their transcripts. X Bench owns the window, the
 | Each bound folder's Trello or Jira board as last loaded | `~/.x-bench/board-cache/` | Every host on the same home |
 | Suggested tasks | `~/.x-bench/suggestions.json` | Every host on the same home |
 | Archive offers | `~/.x-bench/archive-offers.json` | Every host on the same home |
-| Routines, keeping the Mac awake and experimental features | `~/.x-bench/routines.json`, `settings.json` | Every host on the same home |
+| Routines, keeping the Mac awake and the plan tool | `~/.x-bench/routines.json`, `settings.json` | Every host on the same home |
 | Routine runs, and which host runs the schedule | `~/.x-bench/routine-runs.json`, `routines.lock` | The host that runs the schedule or starts a run |
 | Queue runs, each with the host that runs it | `~/.x-bench/queues.json` | The host that runs the queue, under a file lock |
 | Providers on, defaults; Claude's folder and binary | `~/.x-bench/providers.json`, `claude.json` | The settings page; providers.json also the first-launch onboarding |

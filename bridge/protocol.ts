@@ -64,9 +64,8 @@ const PlanEntryInput = z.object({
   status: maybe(z.string()),
 });
 
-// A written plan (Codex's proposed plan in plan mode), the whole markdown text each time it grows.
-const PlanDocUpdate = fields({
-  plan: maybe(fields({ type: maybe(z.string()), planId: maybe(z.string()), content: maybe(z.string()) })),
+const TypedPlanUpdate = fields({
+  plan: maybe(fields({ type: maybe(z.string()), planId: maybe(z.string()), content: maybe(z.string()), entries: maybe(listOf(PlanEntryInput)) })),
 });
 
 const PlanUpdate = fields({
@@ -301,7 +300,8 @@ export function fromUpdate(sessionId: string | null, update: Update): Translated
     return { sessionId, event: { type: "plan", entries: plan.entries ?? plan.plan?.entries ?? [] } };
   }
   if (kind === "plan_update") {
-    const plan = PlanDocUpdate.parse(update).plan;
+    const plan = TypedPlanUpdate.parse(update).plan;
+    if (plan?.type === "items" && plan.planId && plan.entries) return { sessionId, event: { type: "plan", entries: plan.entries } };
     if (plan?.type !== "markdown" || !plan.planId || typeof plan.content !== "string") return null;
     return { sessionId, event: { type: "plan-doc", id: plan.planId, text: plan.content } };
   }

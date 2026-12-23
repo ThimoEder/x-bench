@@ -155,6 +155,105 @@ test("each chat comes back on the tab and Changes scope it was left on", async (
   });
 });
 
+function gitHost(tree: { branch: string; uncommitted: string[] }): Call {
+  const base = host();
+  return async (path, body, method, options) => {
+    if (path === "/api/git/revert") {
+      tree.uncommitted = [];
+      return { reverted: [], skipped: [] };
+    }
+    if (path !== "/api/git") return base(path, body, method, options);
+    const paths = body?.base === "main" ? ["src/committed.ts", ...tree.uncommitted] : tree.uncommitted;
+    return { branch: tree.branch, commit: "abc1234", root: "/repo", files: paths.map((file) => ({ path: file, type: "edit", additions: 1, deletions: 0 })) };
+  };
+}
+
+function shownSide(container: HTMLElement): string | undefined {
+  return container.querySelector("[data-testid=git-scope] [aria-pressed=true]")?.textContent ?? undefined;
+}
+
+function listedPaths(container: HTMLElement): (string | undefined)[] {
+  return [...container.querySelectorAll<HTMLElement>("[data-testid=git-changes] [data-path]")].map((node) => node.dataset.path);
+}
+
+async function pollGit() {
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    await wait(20);
+  });
+}
+
+test("a chat with only committed changes opens on Branch, and on Uncommitted once it has uncommitted ones", async () => {
+  const tree = { branch: "topic", uncommitted: [] as string[] };
+  await withDock(gitHost(tree), async (dock) => {
+    await dock.show("open-a");
+    assert.equal(shownSide(dock.container), "Branch");
+    assert.deepEqual(listedPaths(dock.container), ["src/committed.ts"]);
+    assert.notEqual(dockPlaces.get("open-a")?.scope, "main");
+    tree.uncommitted = ["src/new.ts"];
+    await dock.show("open-b");
+    assert.equal(shownSide(dock.container), "Uncommitted");
+    await dock.show("open-a");
+    assert.equal(shownSide(dock.container), "Uncommitted");
+    assert.deepEqual(listedPaths(dock.container), ["src/new.ts"]);
+  });
+});
+
+test("a click on Branch after a chat opened there is remembered", async () => {
+  const tree = { branch: "topic", uncommitted: [] as string[] };
+  await withDock(gitHost(tree), async (dock) => {
+    await dock.show("pick-a");
+    await act(async () => click(dock.container.querySelector<HTMLElement>("[data-testid=git-scope-main]")!));
+    assert.deepEqual(listedPaths(dock.container), ["src/committed.ts"]);
+    tree.uncommitted = ["src/new.ts"];
+    await dock.show("pick-b");
+    await dock.show("pick-a");
+    assert.equal(shownSide(dock.container), "Branch");
+  });
+});
+
+test("a new edit, a commit or a revert in an open chat keeps the side", async () => {
+  const tree = { branch: "topic", uncommitted: [] as string[] };
+  await withDock(gitHost(tree), async (dock) => {
+    await dock.show("keep-a");
+    tree.uncommitted = ["src/new.ts"];
+    await pollGit();
+    assert.equal(shownSide(dock.container), "Branch");
+    assert.deepEqual(listedPaths(dock.container), ["src/committed.ts", "src/new.ts"]);
+
+    await dock.show("keep-b");
+    tree.uncommitted = [];
+    await pollGit();
+    assert.equal(shownSide(dock.container), "Uncommitted");
+    await act(async () => click(tab(dock.container, "Files")));
+    await act(async () => {
+      click(tab(dock.container, "Changes"));
+      await wait(20);
+    });
+    assert.equal(shownSide(dock.container), "Uncommitted", "the pane coming back is no new opening");
+
+    tree.uncommitted = ["src/new.ts"];
+    await dock.show("keep-c");
+    const revert = dock.container.querySelector<HTMLElement>("[data-testid=git-revert]")!;
+    await act(async () => click(revert));
+    await act(async () => {
+      click(revert);
+      await wait(20);
+    });
+    await pollGit();
+    assert.deepEqual(listedPaths(dock.container), []);
+    assert.equal(shownSide(dock.container), "Uncommitted");
+  });
+});
+
+test("a chat on main opens on Uncommitted", async () => {
+  await withDock(gitHost({ branch: "main", uncommitted: [] }), async (dock) => {
+    await dock.show("on-main");
+    assert.equal(dock.container.querySelector("[data-testid=git-scope]"), null);
+    assert.equal(dock.container.querySelector("[data-testid=git-empty]")?.textContent, "No changes");
+  });
+});
+
 test("switching back to a scope with no changes clears the other scope's diffs", async () => {
   await withDock(host(), async (dock) => {
     await dock.show("scope-a");

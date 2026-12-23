@@ -210,7 +210,7 @@ test("a chat in a folder can leave it, and the folder's menu renames and removes
 
     const head = document.body.querySelector(".folder-head") as HTMLElement;
     await act(async () => click(head.querySelector(".session-more") as HTMLElement));
-    assert.deepEqual(view.items(), ["Rename folder", "Remove folder"]);
+    assert.deepEqual(view.items(), ["New chat in folder", "Rename folder", "Remove folder"]);
     await act(async () => click(view.item("Remove folder")));
     assert.deepEqual(view.calls.at(-1), ["/api/folders/remove", { folderId: "f1" }]);
 
@@ -382,7 +382,7 @@ test("a folder's menu closes when a newer chat pushes the folder onto a folded p
   const view = await render([...loose, row("a", "Alpha", { folder: "f1" })], [], folders);
   try {
     await act(async () => click(document.querySelector<HTMLElement>(".folder-head .session-more")!));
-    assert.deepEqual(view.items(), ["Rename folder", "Remove folder"]);
+    assert.deepEqual(view.items(), ["New chat in folder", "Rename folder", "Remove folder"]);
     await view.draw([row("n", "Newest"), ...loose, row("a", "Alpha", { folder: "f1" })]);
     assert.equal(view.menu(), null);
   } finally {

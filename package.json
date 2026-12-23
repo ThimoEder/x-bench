@@ -1,7 +1,7 @@
 {
   "name": "x-bench",
   "private": true,
-  "version": "0.1.5",
+  "version": "0.1.6",
   "license": "MIT",
   "type": "module",
   "main": "desktop/main.js",
@@ -16,10 +16,11 @@
     "dist": "node node_modules/electron/install.js && vite build && node desktop/bundle-host.js && node desktop/bundle-sak.js && bash desktop/devices/sim-helper/build.sh && bash desktop/devices/android-helper/build.sh && bash desktop/unity/unity-view/build.sh && electron-builder --config desktop/electron-builder.json",
     "test": "node --test \"bridge/*.test.*\" \"bridge/*/*.test.*\" \"desktop/**/*.test.*\" \"server/**/*.test.*\" \"ui/**/*.test.*\"",
     "typecheck": "tsc && tsc -p tsconfig.worklet.json",
-    "lint": "oxlint --max-warnings=24",
+    "lint": "oxlint --max-warnings=23",
     "smoke": "node bridge/smoke.mjs",
     "postinstall": "patch-package",
-    "test:browser": "playwright install chromium && playwright test"
+    "test:browser": "playwright install chromium && playwright test",
+    "perf": "playwright install chromium && node ui/perf/load.ts"
   },
   "dependencies": {
     "@agentclientprotocol/claude-agent-acp": "0.108.0",

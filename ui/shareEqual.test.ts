@@ -61,3 +61,13 @@ test("a first snapshot or a changed shape is taken as it is", () => {
   assert.deepEqual(shareEqual({ open: {} }, next), next);
   assert.deepEqual(shareEqual(next, { ...next, open: null }), { ...next, open: null });
 });
+
+test("items put in front of a transcript leave the ones after them as they were", () => {
+  const previous = snapshot("Hello");
+  const next = snapshot("Hello");
+  next.open[0].transcript.unshift({ id: "older", type: "user", text: "before" });
+  const [older, user, tool] = shareEqual(previous, next).open[0].transcript;
+  assert.equal(older.text, "before");
+  assert.equal(user, previous.open[0].transcript[0]);
+  assert.equal(tool, previous.open[0].transcript[1]);
+});

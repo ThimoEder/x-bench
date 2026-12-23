@@ -1,4 +1,4 @@
-// The parts of sherpa-onnx-node that server/voice.js uses. The package ships
+// The parts of sherpa-onnx-node that server/voice/voice.ts and server/voice/speech.ts use. The package ships
 // JavaScript only. Shapes follow its JSDoc in types.js and non-streaming-asr.js.
 declare module "sherpa-onnx-node" {
   export interface FeatureConfig {
@@ -53,5 +53,33 @@ declare module "sherpa-onnx-node" {
     decode(stream: OfflineStream): void;
     decodeAsync(stream: OfflineStream): Promise<OfflineRecognizerResult>;
     getResult(stream: OfflineStream): OfflineRecognizerResult;
+  }
+
+  export interface OfflineTtsKokoroModelConfig {
+    model?: string;
+    voices?: string;
+    tokens?: string;
+    dataDir?: string;
+    lexicon?: string;
+    lang?: string;
+    lengthScale?: number;
+  }
+
+  export interface OfflineTtsConfig {
+    model?: {
+      kokoro?: OfflineTtsKokoroModelConfig;
+      numThreads?: number;
+      provider?: string;
+      debug?: number;
+    };
+    maxNumSentences?: number;
+    silenceScale?: number;
+  }
+
+  export class OfflineTts {
+    static createAsync(config: OfflineTtsConfig): Promise<OfflineTts>;
+    readonly numSpeakers: number;
+    readonly sampleRate: number;
+    generateAsync(request: { text: string; sid: number; speed: number; enableExternalBuffer?: boolean }): Promise<Waveform>;
   }
 }

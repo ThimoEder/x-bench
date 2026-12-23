@@ -46,6 +46,7 @@ export function createDesk(): Desk {
       if (currentId !== nextId && ids.includes(nextId)) return { ok: true, already: true };
       const index = ids.indexOf(currentId);
       if (index < 0) {
+        if (ids.length >= 2) ids.pop();
         ids.push(nextId);
         return { ok: true, already: false };
       }

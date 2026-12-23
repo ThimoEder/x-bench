@@ -6,7 +6,7 @@ import { readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { isRecord } from "../../bridge/lenient.ts";
-import { fileStamp, loadDurable, saveDurable } from "../jsonFile.ts";
+import { forgetTurnStamp, loadDurable, saveDurable, turnStamp } from "../jsonFile.ts";
 import type { PresentedItem } from "../present.ts";
 
 // How a stretch began.
@@ -102,10 +102,11 @@ function harnessesOf(chatId: string, record: ChatRecord | null): [string, string
 export function createChatRecords(dir: string): ChatRecords {
   const cache = new Map<string, ChatRecord | null>();
   let harnesses: Map<string, string> | null = null;
-  let stamp = fileStamp(dir);
+  const stampOf = turnStamp(dir);
+  let stamp = stampOf();
   const fileOf = (chatId: string) => path.join(dir, `${path.basename(chatId)}.json`);
   const fresh = () => {
-    const now = fileStamp(dir);
+    const now = stampOf();
     if (now === stamp) return;
     stamp = now;
     cache.clear();
@@ -147,6 +148,7 @@ export function createChatRecords(dir: string): ChatRecords {
       cache.set(chatId, null);
       rmSync(fileOf(chatId), { force: true });
       rmSync(`${fileOf(chatId)}.bak`, { force: true });
+      forgetTurnStamp(fileOf(chatId));
     },
   };
 }

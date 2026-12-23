@@ -14,9 +14,9 @@ export default defineConfig({
   build: {
     outDir: path.join(repoRoot, "dist", "ui"),
     emptyOutDir: true,
-    // The voice worklet stays a file, as in dev. Inlined, it would be a data:
+    // The audio worklets stay files, as in dev. Inlined, it would be a data:
     // URL, which audioWorklet.addModule and a future CSP may refuse.
-    assetsInlineLimit: (file) => (file.endsWith("voice-worklet.js") ? false : undefined),
+    assetsInlineLimit: (file) => (file.endsWith("-worklet.js") ? false : undefined),
     // License headers (/*! … */ and @license) stay in the bundle, since MIT code must ship with its notice.
     rolldownOptions: { output: { comments: { legal: true, annotation: false, jsdoc: false } } },
   },

@@ -832,6 +832,53 @@ test("a prompt carries pasted images and files", async () => {
   }
 });
 
+test("a voice call note goes ahead of its own message, a prompt or a steer, and stays out of the transcript", async () => {
+  const { bridge, transports } = fakeBridge((message, socket) => {
+    if (message.method === "initialize") {
+      socket.receive({ jsonrpc: "2.0", id: message.id, result: { protocolVersion: 1 } });
+      return;
+    }
+    if (message.method === "session/new") {
+      socket.receive({ jsonrpc: "2.0", id: message.id, result: { sessionId: "s1", configOptions: [] } });
+      return;
+    }
+    if (message.method === "session/prompt") {
+      socket.receive({ jsonrpc: "2.0", id: message.id, result: { stopReason: "end_turn" } });
+    }
+  });
+  try {
+    await bridge.start();
+    const transport = latest(transports);
+    const created = await bridge.createSession({ cwd: "/tmp/voice" });
+    await bridge.prompt(created.id, "how does it work?", undefined, { note: "Answer briefly." });
+    const sent = findSent(transport, (item) => item.method === "session/prompt");
+    assert.equal(blockText(sent, 0), "<x-bench-voice-call>\nAnswer briefly.\n</x-bench-voice-call>\n\nhow does it work?");
+    transport.receive({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "s1",
+        update: { sessionUpdate: "user_message_chunk", content: { type: "text", text: "<x-bench-voice-call>\nAnswer briefly.\n</x-bench-voice-call>\n\nand now?" } },
+      },
+    });
+    const users = sessionOf(bridge, created.id).transcript.filter((item) => item.type === "user");
+    assert.deepEqual(
+      users.map((item) => item.text),
+      ["how does it work?", "and now?"],
+    );
+    await bridge.prompt(created.id, "plain");
+    const prompts = transport.sent.filter((item) => item.method === "session/prompt").map((item) => blockText(item, 0));
+    assert.equal(prompts.at(-1), "plain");
+    const steered = bridge.steer(created.id, "also this", { note: "Answer briefly." }).catch(() => {});
+    const interject = findSent(transport, (item) => item.method === "_x.ai/interject");
+    assert.equal((interject.params as { text: string }).text, "<x-bench-voice-call>\nAnswer briefly.\n</x-bench-voice-call>\n\nalso this");
+    transport.receive({ jsonrpc: "2.0", id: interject.id, result: {} });
+    await steered;
+  } finally {
+    await bridge.stop();
+  }
+});
+
 test("a finished turn fills the composer suggestion, and a late reply does not", async () => {
   const { bridge, transports } = fakeBridge((message, current) => {
     if (message.method === "initialize") {

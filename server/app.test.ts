@@ -17,8 +17,9 @@ import type { AccountUsage, Provider } from "../bridge/provider.ts";
 import type { App } from "./app.ts";
 import type { TaskSuggestions } from "./board/taskSuggestions.ts";
 import type { Browser } from "./browser/browser.ts";
-import type { Snapshot } from "./snapshot.ts";
+import type { OpenSession, Snapshot } from "./snapshot.ts";
 import type { Terminals } from "./terminal/terminal.ts";
+import { CALL_NOTE } from "./voice/call.ts";
 
 // The host reads and writes files under ~/.grok and ~/.x-bench. Point it at a scratch home before loading it,
 // and drop the variables that would send it to the real board, ticket or Grok files instead.
@@ -317,6 +318,20 @@ test("a new session opens on the desk and a second one loads beside it", async (
   }
 });
 
+test("a new session started with a folder of its project lands in that folder", async () => {
+  const host = startHost();
+  try {
+    await call(host.app, "POST", "/api/folders/create", { cwd: home, name: "Ideas", sessionIds: [] });
+    const sidebarFile = path.join(home, ".x-bench", "sidebar.json");
+    const folderId = JSON.parse(fs.readFileSync(sidebarFile, "utf8")).folders[0].id;
+    await call(host.app, "POST", "/api/session", { cwd: home, folderId });
+    await call(host.app, "POST", "/api/session", { cwd: home, folderId: "gone", beside: true });
+    assert.deepEqual(JSON.parse(fs.readFileSync(sidebarFile, "utf8")).inFolder, { s1: folderId });
+  } finally {
+    await host.stop();
+  }
+});
+
 test("past eight loaded chats the idle ones shown longest ago close, and open again on a click", async () => {
   const host = startHost();
   mock.timers.enable({ apis: ["Date"], now: Date.now() });
@@ -371,6 +386,102 @@ test("a chat a newer click overtook loads off the desk", async () => {
     assert.equal(overtaken.status, 200);
     assert.equal(overtaken.body.overtaken, true);
     assert.deepEqual(host.app.store.snapshot.open.map((session) => session.id), ["fast"]);
+  } finally {
+    await host.stop();
+  }
+});
+
+test("a chat shows its history while it replays, and takes no message until it has loaded", async () => {
+  let release: () => void = () => {};
+  const host = startHost({
+    "session/load": (message, grok) => {
+      grok.update("slow", { sessionUpdate: "user_message_chunk", content: { type: "text", text: "Hello" } });
+      release = () => grok.reply(message, { configOptions: [] });
+    },
+  });
+  try {
+    const loading = call(host.app, "POST", "/api/load", { sessionId: "slow", cwd: home });
+    await waitFor(() => host.app.store.snapshot.open[0]?.transcript.length === 1);
+    assert.equal(host.app.store.snapshot.open[0]?.loading, true);
+    assert.deepEqual(await call(host.app, "POST", "/api/prompt", { sessionId: "slow", text: "hi" }), { status: 400, body: { error: "No session is open" } });
+    release();
+    assert.deepEqual(openIds(await loading), ["slow"]);
+    assert.equal(host.app.store.snapshot.open[0]?.loading, undefined);
+  } finally {
+    await host.stop();
+  }
+});
+
+test("a chat closed while it loads stays closed", async () => {
+  let release: () => void = () => {};
+  const host = startHost({ "session/load": (message, grok) => (release = () => grok.reply(message, { configOptions: [] })) });
+  try {
+    const loading = call(host.app, "POST", "/api/load", { sessionId: "slow", cwd: home });
+    await waitFor(() => host.app.store.snapshot.open.length === 1);
+    await call(host.app, "POST", "/api/leave", { sessionId: "slow" });
+    release();
+    assert.equal((await loading).body.overtaken, true);
+    assert.deepEqual(host.app.store.snapshot.open, []);
+  } finally {
+    await host.stop();
+  }
+});
+
+test("a failed load brings back the chats that were open", async () => {
+  const host = startHost({
+    "session/load": (message, grok) => {
+      if (message.params?.sessionId !== "bad") return grok.reply(message, { configOptions: [] });
+      grok.update("bad", { sessionUpdate: "user_message_chunk", content: { type: "text", text: "Hello" } });
+      setTimeout(() => grok.receive({ jsonrpc: "2.0", id: message.id, error: { code: -32002, message: "Resource not found" } }), 150);
+    },
+  });
+  try {
+    await call(host.app, "POST", "/api/load", { sessionId: "a", cwd: home });
+    await call(host.app, "POST", "/api/load", { sessionId: "b", cwd: home, beside: true });
+    const failing = call(host.app, "POST", "/api/load", { sessionId: "bad", cwd: home });
+    await waitFor(() => host.app.store.snapshot.open[0]?.id === "bad");
+    assert.notEqual((await failing).status, 200);
+    assert.deepEqual(host.app.store.snapshot.open.map((session) => session.id), ["a", "b"]);
+    assert.equal(host.bridge.getSession("bad"), null);
+  } finally {
+    await host.stop();
+  }
+});
+
+test("a chat closed while the one beside it fails to load stays closed", async () => {
+  let fail: () => void = () => {};
+  const host = startHost({
+    "session/load": (message, grok) => {
+      if (message.params?.sessionId !== "bad") return grok.reply(message, { configOptions: [] });
+      fail = () => grok.receive({ jsonrpc: "2.0", id: message.id, error: { code: -32002, message: "Resource not found" } });
+    },
+  });
+  try {
+    await call(host.app, "POST", "/api/load", { sessionId: "a", cwd: home });
+    const failing = call(host.app, "POST", "/api/load", { sessionId: "bad", cwd: home, beside: true });
+    await waitFor(() => host.app.store.snapshot.open.length === 2);
+    await call(host.app, "POST", "/api/leave", { sessionId: "a" });
+    fail();
+    assert.notEqual((await failing).status, 200);
+    assert.deepEqual(host.app.store.snapshot.open, []);
+  } finally {
+    await host.stop();
+  }
+});
+
+test("a chat forgotten while it loads closes at its agent too", async () => {
+  let release: () => void = () => {};
+  const host = startHost({ "session/load": (message, grok) => (release = () => grok.reply(message, { configOptions: [] })) });
+  try {
+    const loading = call(host.app, "POST", "/api/load", { sessionId: "gone", cwd: home });
+    await waitFor(() => host.grok().sent.some((message) => message.method === "session/load"));
+    await host.bridge.forgetSession("gone");
+    const closes = () => host.grok().sent.filter((message) => message.method === "session/close").length;
+    const before = closes();
+    release();
+    assert.notEqual((await loading).status, 200);
+    assert.equal(closes(), before + 1);
+    assert.equal(host.bridge.getSession("gone"), null);
   } finally {
     await host.stop();
   }
@@ -648,6 +759,20 @@ test("opening the page starts no provider that is off or not installed, and one 
   }
 });
 
+test("opening the page starts every installed provider that is on, so the first chat finds its agent running", async () => {
+  const claude = fakeClaude();
+  claude.provider.detect = () => Promise.resolve({ installed: true, version: "test", signedIn: true, message: null });
+  const host = startHost({}, home, [claude.provider]);
+  const events = await openEvents(host.app);
+  try {
+    await waitFor(() => claude.provider.status === "ready" && host.bridge.status === "ready");
+  } finally {
+    events.emit("close");
+    await host.stop();
+    claude.cleanup();
+  }
+});
+
 test("opening the page starts Grok and fills the usage meter", async () => {
   const host = startHost({
     "_x.ai/billing": (message, grok) =>
@@ -838,6 +963,24 @@ test("a page that takes Brotli gets the whole snapshot first and then only the f
   } finally {
     req.destroy();
     server.close();
+    await host.stop();
+  }
+});
+
+test("a page that asks for openChanges gets them, and one built before them gets the open chats with whole transcripts", async () => {
+  const host = startHost();
+  const events = { fields: [] as Record<string, unknown>[], deltas: [] as Record<string, unknown>[] };
+  const page = (into: Record<string, unknown>[]) => ({ write: (chunk: string) => void into.push(JSON.parse(chunk.slice(6))) });
+  host.app.store.clients.add({ ...page(events.fields), changes: true });
+  host.app.store.clients.add({ ...page(events.deltas), changes: true, openChanges: true });
+  try {
+    await call(host.app, "POST", "/api/session", { cwd: home });
+    const whole = events.fields.find((event) => "open" in event);
+    assert.ok(whole && !("openChanges" in whole));
+    assert.equal((whole.open as OpenSession[])[0]?.earlier, undefined);
+    const delta = events.deltas.find((event) => "openChanges" in event);
+    assert.ok(delta && !("open" in delta));
+  } finally {
     await host.stop();
   }
 });
@@ -1119,6 +1262,89 @@ test("git lists the session's changes, and a revert puts them back", async () =>
   }
 });
 
+test("rapid switches keep each chat's whole replayed history, its working mark and its waiting approval", async () => {
+  const replayed = 400;
+  const host = startHost({
+    "session/load": (message, grok) => {
+      if (message.params?.sessionId === "long") {
+        for (let index = 0; index < replayed; index += 1) {
+          grok.update("long", { sessionUpdate: index % 2 ? "agent_message_chunk" : "user_message_chunk", content: { type: "text", text: `line ${index}` } });
+        }
+      }
+      grok.reply(message, { configOptions: [] });
+    },
+    "session/prompt": (message, grok) => {
+      if (message.params?.sessionId !== "s1") return;
+      grok.receive({
+        jsonrpc: "2.0",
+        id: "perm-1",
+        method: "session/request_permission",
+        params: { sessionId: "s1", options: [{ optionId: "allow-once", name: "Yes", kind: "allow_once" }], toolCall: { toolCallId: "call-1", title: "Write a.txt", kind: "edit" } },
+      });
+    },
+  });
+  const lines = () => host.app.store.snapshot.open[0]?.transcript.map((item) => ("text" in item ? item.text : item.type));
+  const expected = Array.from({ length: replayed }, (_, index) => `line ${index}`);
+  try {
+    await call(host.app, "POST", "/api/session", { cwd: home });
+    await call(host.app, "POST", "/api/prompt", { sessionId: "s1", text: "write a.txt" });
+    await waitFor(() => host.session("s1").pendingPermission);
+    await call(host.app, "POST", "/api/session", { cwd: home, background: true });
+    await call(host.app, "POST", "/api/prompt", { sessionId: "s2", text: "keep going" });
+
+    // Clicks that overtake each other, then quick clicks one after another.
+    await Promise.all(["long", "s1", "short", "long"].map((sessionId) => call(host.app, "POST", "/api/load", { sessionId, cwd: home })));
+    for (let round = 0; round < 5; round += 1) {
+      await call(host.app, "POST", "/api/load", { sessionId: "s1", cwd: home });
+      await call(host.app, "POST", "/api/load", { sessionId: "long", cwd: home });
+    }
+
+    assert.deepEqual(host.app.store.snapshot.open.map((session) => session.id), ["long"]);
+    assert.deepEqual(lines(), expected);
+    assert.deepEqual([host.app.store.snapshot.working, host.app.store.snapshot.attention], [["s2"], ["s1"]]);
+    assert.deepEqual(host.app.store.snapshot.needsYou.map((wait) => [wait.sessionId, wait.permission?.id]), [["s1", "perm-1"]]);
+
+    const back = await call(host.app, "POST", "/api/load", { sessionId: "s1", cwd: home });
+    assert.deepEqual(openIds(back), ["s1"]);
+    const shown = host.app.store.snapshot.open[0];
+    assert.deepEqual([shown?.status, shown?.pendingPermission?.id], ["running", "perm-1"]);
+  } finally {
+    await host.stop();
+  }
+});
+
+test("git and its refs read the folder's state afresh after a commit and a branch switch, also when asked at once", async () => {
+  const repo = makeRepo();
+  const host = startHost({}, repo);
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, stdio: "ignore" });
+  const head = () => execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim().slice(0, 7);
+  const read = () => Promise.all([
+    call(host.app, "POST", "/api/git", { sessionId: "s1" }),
+    call(host.app, "POST", "/api/git", { sessionId: "s1" }),
+    call(host.app, "POST", "/api/git/refs", { sessionId: "s1" }),
+  ]);
+  try {
+    await call(host.app, "POST", "/api/session", { cwd: repo });
+    const [status, again, refs] = await read();
+    assert.deepEqual(again, status);
+    assert.deepEqual(status.body, { branch: "main", commit: head(), root: repo, files: [] });
+    assert.equal(refs.body.branch, "main");
+
+    fs.writeFileSync(path.join(repo, "note.txt"), "one\ntwo\n");
+    git("commit", "-am", "two");
+    git("checkout", "-b", "feature");
+    fs.writeFileSync(path.join(repo, "later.txt"), "new\n");
+    const [later, , laterRefs] = await read();
+    assert.deepEqual(later.body, { branch: "feature", commit: head(), root: repo, files: [{ path: "later.txt", type: "untracked", additions: 1, deletions: 0 }] });
+    assert.equal(laterRefs.body.branch, "feature");
+    const names = Array.isArray(laterRefs.body.branches) ? laterRefs.body.branches.map((branch) => (isRecord(branch) ? branch.name : null)) : [];
+    assert.deepEqual(names.toSorted(), ["feature", "main"]);
+  } finally {
+    await host.stop();
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
 test("a file link inside the session folder opens in the dock, under the folder's own spelling", async () => {
   const repo = makeRepo();
   const host = startHost({}, repo);
@@ -1157,6 +1383,30 @@ test("btw asks Grok on the side, and needs a question and an open session", asyn
       status: 400,
       body: { error: "No session is open" },
     });
+  } finally {
+    await host.stop();
+  }
+});
+
+test("a voice call asks the agent's side question with the call so far, and answers what to say and send", async () => {
+  let asked = "";
+  const host = startHost({
+    "_x.ai/btw": (message, grok) => {
+      asked = String(message.params?.question);
+      grok.reply(message, { btwSessionId: "b1", answer: "SEND: now\nSAY: Sure, I passed that on." });
+    },
+  });
+  try {
+    await call(host.app, "POST", "/api/session", { cwd: home });
+    const lines = [{ who: "person", text: "hi" }, { who: "assistant", text: "Hello." }];
+    assert.deepEqual(await call(host.app, "POST", "/api/voice/call", { sessionId: "s1", event: "heard", heard: " run the tests ", lines }), {
+      status: 200,
+      body: { say: "Sure, I passed that on.", send: { text: "run the tests", when: "now" } },
+    });
+    assert.match(asked, /Person: hi\nYou: Hello\.[\s\S]*The person just said: run the tests\n/);
+    assert.deepEqual((await call(host.app, "POST", "/api/voice/call", { sessionId: "s1", event: "finished" })).body, { say: "Sure, I passed that on.", send: null });
+    assert.equal((await call(host.app, "POST", "/api/voice/call", { sessionId: "s1", event: "shout" })).status, 400);
+    assert.deepEqual(await call(host.app, "POST", "/api/voice/call", { sessionId: "s9", event: "finished" }), { status: 400, body: { error: "No session is open" } });
   } finally {
     await host.stop();
   }
@@ -1707,6 +1957,7 @@ function fakeClaude() {
   const file = path.join(folder, "store.json");
   const script = path.join(path.dirname(new URL(import.meta.url).pathname), "..", "bridge", "testing", "fakeClaude.ts");
   const provider = new ClaudeProvider({ command: process.execPath, args: [script, file], readSettings: claudeSettings.read });
+  provider.detect = () => Promise.resolve({ installed: false, version: null, signedIn: null, message: "not installed" });
   return {
     provider,
     store: (): { modeCalls: string[] } => JSON.parse(fs.readFileSync(file, "utf8")),
@@ -3249,11 +3500,18 @@ test("a failed switch remains visible after a held message starts", async () => 
     await waitFor(() => claude.provider.getSession(chatId)?.status === "idle" && claude.provider.getSession(chatId)?.transcript.some((item) => item.type === "assistant"));
     await call(host.app, "POST", "/api/switch", { sessionId: chatId, provider: "grok" });
     await waitFor(() => fail);
-    await call(host.app, "POST", "/api/prompt", { sessionId: chatId, text: "sent while switching" });
+    const notes: (string | undefined)[] = [];
+    const prompt = claude.provider.prompt.bind(claude.provider);
+    claude.provider.prompt = (sessionId, text, attachments, options) => {
+      notes.push(options?.note);
+      return prompt(sessionId, text, attachments, options);
+    };
+    await call(host.app, "POST", "/api/prompt", { sessionId: chatId, text: "sent while switching", voice: true });
     assert.deepEqual(host.app.store.snapshot.open[0]?.switching?.held, ["sent while switching"]);
     assert.ok(fail);
     fail();
     await waitFor(() => !host.app.store.switching.has(chatId) && claude.provider.getSession(chatId)?.transcript.some((item) => item.type === "user" && item.text.includes("sent while switching")));
+    assert.deepEqual(notes, [CALL_NOTE]);
     assert.equal(host.app.store.snapshot.open[0]?.provider, "claude");
     assert.equal(host.app.store.snapshot.open[0]?.error, "Model unavailable");
   } finally {

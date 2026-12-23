@@ -4,7 +4,7 @@
 // window at a host that is already running, such as `npm run dev`. Run from a
 // checkout it is X Bench Dev, with a port and profile per checkout and the
 // branch's feature label, and `--watch` restarts its host on a change.
-import { app, BaseWindow, ipcMain, Menu, nativeTheme, Notification, powerSaveBlocker, safeStorage, session, shell, utilityProcess, WebContentsView } from "electron";
+import { app, BaseWindow, clipboard, ipcMain, Menu, nativeTheme, Notification, powerSaveBlocker, safeStorage, session, shell, utilityProcess, WebContentsView } from "electron";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
@@ -21,6 +21,7 @@ import { createUpdater } from "./updater/updater.js";
 import { secretKey } from "./secrets/secretKey.js";
 import { createAdapterRelay } from "./adapters/adapters.js";
 import { openLicensesWindow } from "./licenses/licensesWindow.js";
+import { createDeviceWindows } from "./devices/deviceWindows.js";
 
 // Apart from `npm run dev` on 8787. The installed app has 8797, and each X
 // Bench Dev takes the first free port from 8798. A packaged copy sets
@@ -85,6 +86,7 @@ let pane = null;
 let unityView = null;
 let railTip = null;
 let updater = null;
+let deviceWindows = null;
 // Each window's page. The page is a view of its own, so the browser pane's tabs can sit beneath it.
 const pages = new WeakMap();
 // A transparent window has no corner of its own, so the page is rounded to this one. --window-corner in
@@ -151,6 +153,7 @@ if (!app.requestSingleInstanceLock()) {
     unityView = createUnityView({ origin: () => origin });
     railTip = createRailTip({ origin: () => origin });
     updater = createUpdater({ origin: () => origin });
+    deviceWindows = createDeviceWindows({ origin: () => origin, backgroundColor: pageColor });
     // The app's own host links once it listens, since X Bench Dev may move to another port first.
     if (attached) pane.connect();
     if (attached) {
@@ -336,6 +339,7 @@ async function startHost() {
     listening = true;
     pane?.relink(origin);
     show();
+    deviceWindows?.reload();
   });
 
   child.on("exit", (code) => {
@@ -658,6 +662,7 @@ function createWindow() {
   unityView?.attach(window, page);
   railTip?.attach(window, page);
   updater?.attach(window, page);
+  deviceWindows?.attach(window, page);
   contents.once("did-finish-load", () => contents.focus());
 
   // Open Source Licenses opens in a window of its own. Every other http(s) link
@@ -687,11 +692,16 @@ function createWindow() {
     if (!sameOrigin(event.url)) event.preventDefault();
   });
 
-  // Electron has no right-click menu of its own, so text fields and
-  // selections get a small edit menu.
+  // Electron has no right-click menu of its own, so web links, text fields
+  // and selections get a small menu.
   contents.on("context-menu", (_event, params) => {
     const flags = params.editFlags;
     const items = [];
+    if (params.linkURL && route(params.linkURL, origin) === "outside") {
+      items.push({ label: "Open in External Browser", click: () => shell.openExternal(params.linkURL) });
+      items.push({ label: "Copy Link", click: () => clipboard.writeText(params.linkURL) });
+      if (params.selectionText) items.push({ type: "separator" });
+    }
     if (params.isEditable) {
       items.push({ role: "cut", enabled: flags.canCut }, { role: "copy", enabled: flags.canCopy }, { role: "paste", enabled: flags.canPaste });
       items.push({ type: "separator" }, { role: "selectAll", enabled: flags.canSelectAll });

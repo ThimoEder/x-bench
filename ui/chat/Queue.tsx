@@ -10,10 +10,12 @@ export interface QueueProps {
 }
 
 // Follow-ups queued behind the running turn. Each can be sent now, edited or deleted.
-// A queue run's event reads as its event line does, without its tag.
+// A queue run's event, or another chat's message, reads as its chip does, without its tag.
 function shownText(text: string): string {
   const view = userMessageView(text);
-  return view.harnessOnly && view.notice ? `${view.notice.title}: ${view.notice.detail}` : text;
+  if (!view.notice) return text;
+  const head = `${view.notice.title}: ${view.notice.detail}`;
+  return view.spoken ? `${head}\n${view.spoken}` : head;
 }
 
 export function Queue({ queue, act }: QueueProps) {

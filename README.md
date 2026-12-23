@@ -37,12 +37,13 @@ X Bench is a Mac app around the coding agent you already use. It drives Grok Bui
 - **One model menu** across the agents: switch a chat to another provider's model mid-thread.
 - **Worktrees**: start a chat in a new git worktree and branch with one tick.
 - **Shared browser** the agent drives while you watch, with its console and network.
-- **iOS simulators and Android emulators** streamed live, which the agent builds for, taps and reads.
+- **iOS simulators and Android emulators** the agent builds for, taps and reads, streamed live in the review pane or a window of their own.
 - **Terminal** in the session folder that keeps running while you switch chats.
 - **Routines** that run a prompt on a schedule, each run in a fresh chat, grouped by project.
 - **Queue runs** that work through a ticket's sub-tickets, one chat each, in the order they depend on each other.
 - **Needs you**, one list of every chat that waits on a permission, a question or a plan, answered in place.
 - **Dictation** with an on-device speech model.
+- **Voice calls**: talk, and an assistant answers or passes your words on to the agent, in a voice that runs on your Mac.
 - **Your phone** as a remote over ngrok or the local network.
 
 ## Requirements

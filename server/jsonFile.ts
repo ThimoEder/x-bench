@@ -57,6 +57,7 @@ export function saveDurable(file: string, text: string, parse: (value: unknown) 
   try {
     writeFileSync(tmp, text);
     renameSync(tmp, file);
+    forgetTurnStamp(file);
   } catch (error) {
     try {
       unlinkSync(tmp);
@@ -76,6 +77,29 @@ export function fileStamp(file: string): string {
   } catch {
     return "missing";
   }
+}
+
+// Stamps read this event loop turn, by path. They go at the end of the turn.
+const turnStamps = new Map<string, string>();
+
+// fileStamp read at most once per event loop turn, for lookups that run on every streamed update. A write in
+// this process shows at once, another process's write from the next turn on.
+export function turnStamp(file: string): () => string {
+  return () => {
+    let stamp = turnStamps.get(file);
+    if (stamp === undefined) {
+      if (!turnStamps.size) setImmediate(() => turnStamps.clear());
+      stamp = fileStamp(file);
+      turnStamps.set(file, stamp);
+    }
+    return stamp;
+  };
+}
+
+// Called after this process writes or removes file: its stamp and its folder's are read again.
+export function forgetTurnStamp(file: string) {
+  turnStamps.delete(file);
+  turnStamps.delete(path.dirname(file));
 }
 
 export interface WatchedJson<T> {

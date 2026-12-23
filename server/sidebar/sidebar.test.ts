@@ -490,6 +490,25 @@ test("a chat started inside a worktree adds the parent project", () => {
   assert.equal(listed[0]?.cwd, "/wt/topic");
 });
 
+test("each folder is located once per arrangement", () => {
+  const asked: string[] = [];
+  const locate = (cwd: string) => {
+    asked.push(cwd);
+    return cwd === "/wt/topic" ? { home: "/repo", worktree: "topic" } : { home: cwd, worktree: null };
+  };
+  const rows = [
+    { id: "a", cwd: "/wt/topic", title: "A", updatedAt: "2026-09-22T13:00:00Z" },
+    { id: "b", cwd: "/wt/topic", title: "B", updatedAt: "2026-09-22T12:00:00Z" },
+    { id: "c", cwd: "/repo", title: "C", updatedAt: "2026-09-22T09:00:00Z" },
+  ];
+  const arranged = arrangeSidebar(rows, notePrompt(emptySidebar(), "a", "2026-09-22T13:00:00Z"), "/work/chat", locate);
+  assert.deepEqual(arranged.projects[0]?.sessions.map((session) => session.worktree ?? null), ["topic", "topic", null]);
+  assert.deepEqual(asked.sort(), ["/repo", "/wt/topic"]);
+  asked.length = 0;
+  arrangeChats(rows, noteChat(noteChat(emptySidebar(), "a"), "b"), "/work/chat", locate);
+  assert.deepEqual(asked, ["/wt/topic"]);
+});
+
 test("chats sit in their project's folders, which survive sidebar.json, and a removed folder lets its chats go", () => {
   const rows = [
     { id: "a", cwd: "/work/app", title: "A", updatedAt: "2026-09-22T12:00:00Z" },

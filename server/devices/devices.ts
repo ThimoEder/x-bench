@@ -3,7 +3,7 @@
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { findDevice, parseAdbDevices, parseSimctl, type Device } from "./deviceMath.ts";
+import { findDevice, parseAdbDevices, parseSimctl, UUID, type Device } from "./deviceMath.ts";
 import { runProcess, type RunCommand } from "../runProcess.ts";
 import type { SimDevice } from "./simulator.ts";
 
@@ -58,7 +58,7 @@ export function createDevices(options: DevicesOptions = {}) {
   }
 
   async function load(): Promise<DeviceList> {
-    const [ios, android] = await Promise.all([readIos(), readAndroid()]);
+    const [ios, android] = await Promise.all([readIos().catch(() => []), readAndroid().catch(() => [])]);
     let rows = android;
     if (rows.some((device) => device.state === "unauthorized") && !didReconnect) {
       didReconnect = true;
@@ -73,23 +73,15 @@ export function createDevices(options: DevicesOptions = {}) {
   }
 
   async function readIos(): Promise<Device[]> {
-    try {
-      const { stdout } = await run(xcrun, ["simctl", "list", "devices", "booted", "-j"]);
-      const json: unknown = JSON.parse(stdout.toString("utf8"));
-      return parseSimctl(json);
-    } catch {
-      return [];
-    }
+    const { stdout } = await run(xcrun, ["simctl", "list", "devices", "booted", "-j"]);
+    const json: unknown = JSON.parse(stdout.toString("utf8"));
+    return parseSimctl(json);
   }
 
   async function readAndroid(): Promise<Device[]> {
-    let rows: Device[];
-    try {
-      const { stdout } = await run(adb, ["devices", "-l"]);
-      rows = parseAdbDevices(stdout.toString("utf8"));
-    } catch {
-      return [];
-    }
+    const { stdout } = await run(adb, ["devices", "-l"]);
+    const rows = parseAdbDevices(stdout.toString("utf8"));
+    for (const serial of avdNames.keys()) if (!rows.some((row) => row.id === serial)) avdNames.delete(serial);
     await Promise.all(
       rows.map(async (row) => {
         if (!row.id.startsWith("emulator-") || row.state !== "device") return;
@@ -105,7 +97,7 @@ export function createDevices(options: DevicesOptions = {}) {
     if (known && now() - known.at < 30_000) return known.name;
     try {
       const name = (await readAvdName(run, adb, serial)).replaceAll("_", " ");
-      avdNames.set(serial, { name, at: now() });
+      if (name) avdNames.set(serial, { name, at: now() });
       return name;
     } catch {
       return known?.name ?? "";
@@ -122,6 +114,19 @@ export function createDevices(options: DevicesOptions = {}) {
     return { ...device, os: "", booted: true };
   }
 
+  async function running(id: string, name: string): Promise<Device | null> {
+    await forget(id);
+    const device = findDevice(await (UUID.test(id) ? readIos() : readAndroid()), id);
+    if (device && device.name !== name) throw fail(`${name} is now ${device.name}, so it was left running.`, 409);
+    return device;
+  }
+
+  async function forget(id: string): Promise<void> {
+    await loading;
+    cache = null;
+    avdNames.delete(id);
+  }
+
   function focus(owner: string, device: string) {
     focused = { count: focused.count + 1, owner, device };
     for (const listener of listeners) listener();
@@ -132,7 +137,7 @@ export function createDevices(options: DevicesOptions = {}) {
     return () => listeners.delete(listener);
   }
 
-  return { list, ready, focus, focused: () => focused, onChange };
+  return { list, ready, running, forget, focus, focused: () => focused, onChange };
 }
 
 function fail(message: string, status: number): DeviceError {

@@ -45,3 +45,44 @@ test("a device goes to its platform's driver only once it runs", async () => {
   await assert.rejects(simulator.tap({ ...IPHONE, booted: false }, { x: 1, y: 1 }), /is not running/);
   await assert.rejects(simulator.shake({ ...IPHONE, id: "emulator-5554", platform: "android" }), /iOS simulators only/);
 });
+
+test("closing a simulator shuts it down, and one that is already down counts as closed", async () => {
+  const { simulator, ran } = setup();
+  await simulator.shutdown(IPHONE);
+  assert.deepEqual(ran, [`xcrun simctl shutdown ${IPHONE.id}`]);
+  const failing = (reason: string) => {
+    const made = createSimulator({ run: async () => Promise.reject(new Error(reason)), logDir: os.tmpdir(), android: { emulator: "/missing/emulator" } });
+    test.after(() => made.close());
+    return made.shutdown(IPHONE);
+  };
+  await failing("Unable to shutdown device in current state: Shutdown");
+  await assert.rejects(failing("CoreSimulatorService connection became invalid"), /connection became invalid/);
+});
+
+test("a device takes nothing while it closes, and a physical phone cannot be closed", async () => {
+  const { simulator, ran } = setup();
+  const closed = simulator.shutdown(IPHONE);
+  await assert.rejects(simulator.frame(IPHONE), /iPhone 17 Pro is closing/);
+  await closed;
+  await simulator.frame(IPHONE);
+  ran.length = 0;
+  await assert.rejects(simulator.shutdown({ id: "3A021JEHN02756", platform: "android", name: "Pixel 9" }), /physical device/);
+  assert.deepEqual(ran, []);
+});
+
+test("two closes of one device share one shutdown", async () => {
+  const { simulator, ran } = setup();
+  await Promise.all([simulator.shutdown(IPHONE), simulator.shutdown(IPHONE)]);
+  assert.deepEqual(ran, [`xcrun simctl shutdown ${IPHONE.id}`]);
+  await simulator.shutdown(IPHONE);
+  assert.equal(ran.length, 2);
+});
+
+test("a simulator closed while it starts does not count as started", async () => {
+  const run: RunCommand = async (_command, args) => ({
+    stdout: Buffer.from(args.includes("list") ? JSON.stringify({ devices: { "com.apple.CoreSimulator.SimRuntime.iOS-26-2": [{ udid: IPHONE.id, name: IPHONE.name, state: "Shutting Down" }] } }) : ""),
+  });
+  const simulator = createSimulator({ run, logDir: os.tmpdir(), android: { emulator: "/missing/emulator" } });
+  test.after(() => simulator.close());
+  await assert.rejects(simulator.boot({ ...IPHONE, booted: false, state: "shutdown" }), /iPhone 17 Pro was closed while it was starting/);
+});

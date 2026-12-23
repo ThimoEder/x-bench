@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFile as nodeExecFile, execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import type { ExecFile } from "./folderGit.ts";
-import { localGitDiffs } from "./localGit.ts";
+import { localGitBranches, localGitDiffs, localGitStatus } from "./localGit.ts";
 
 test("to main lists a branch's committed and uncommitted changes, and HEAD only the uncommitted ones", async () => {
   const root = mkdtempSync(path.join(tmpdir(), "local-git-"));
@@ -104,5 +104,51 @@ test("the patches of many files come from one git diff, each the same as the fil
     assert.deepEqual(patchRuns.map((args) => args.slice(args.indexOf("--"))), [["--", "a.txt"]]);
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("reads at the same moment share their git processes, a later read sees a new commit and branch, and outside a repository one git runs", async () => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "local-git-")));
+  const outside = mkdtempSync(path.join(tmpdir(), "local-git-none-"));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "ignore" });
+  try {
+    git("init", "-q", "-b", "main");
+    git("config", "user.email", "test@example.com");
+    git("config", "user.name", "Test");
+    git("config", "commit.gpgsign", "false");
+    writeFileSync(path.join(root, "note.txt"), "one\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "base");
+    const runs: string[] = [];
+    const execFile: ExecFile = (file, args, options, callback) => {
+      runs.push(args.join(" "));
+      return nodeExecFile(file, args, options, callback);
+    };
+    const read = () => Promise.all([localGitStatus(root, { execFile }), localGitStatus(root, { execFile }), localGitDiffs(root, null, { execFile })]);
+
+    const [status, again, diffs] = await read();
+    assert.deepEqual(again, status);
+    assert.deepEqual([status.root, status.branch, status.isWorktree], [root, "main", false]);
+    assert.deepEqual(diffs.files, []);
+    assert.equal(new Set(runs).size, runs.length, runs.join("\n"));
+
+    writeFileSync(path.join(root, "note.txt"), "one\ntwo\n");
+    git("commit", "-q", "-am", "two");
+    git("checkout", "-q", "-b", "feature");
+    writeFileSync(path.join(root, "new.txt"), "fresh\n");
+    const [later, , changed] = await read();
+    assert.equal(later.branch, "feature");
+    assert.equal(later.commit, execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim());
+    assert.deepEqual(changed.files.map((file) => [file.path, file.type]), [["new.txt", "untracked"]]);
+    const branches = await localGitBranches(root, later, { execFile });
+    assert.equal(branches.currentBranch, "feature");
+    assert.deepEqual(branches.branches.map((branch) => [branch.name, branch.current]), [["feature", true], ["main", false]]);
+
+    runs.length = 0;
+    await assert.rejects(localGitStatus(outside, { execFile }));
+    assert.equal(runs.length, 1);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
   }
 });

@@ -13,10 +13,12 @@ import { REMOTE_OFF, type ComposerCatalog, type OpenSession, type ProviderUsage,
 import type { Desk } from "./desk.ts";
 import { presentFrozen, presentSession, type PresentedSession } from "./present.ts";
 import { createProjectLocator, readGitWorktree, type ProjectPlace } from "./folder/projectHome.ts";
-import { canonicalCwd, isDirectory, listSessions, sessionIndex, type SessionIndexRow } from "./chat/sessions.ts";
+import { canonicalCwd, isDirectory, listSessions, sessionIndex, withRealPaths, type SessionIndexRow } from "./chat/sessions.ts";
 import { goneFolder, goneWorktree, type GoneFolder } from "./folder/goneFolder.ts";
 import { addFolder, applyTitles, arrangeChats, arrangeSidebar, folderNamed, moveToFolder, noteChat, currentSidebar, readSidebar, rowsWithCatalog, writeSidebar, type SidebarState } from "./sidebar/sidebar.ts";
 import { folderTools, type ChatFolders } from "./sidebar/folderTools.ts";
+import { sendTools, type ChatSender } from "./chat/sendToChat.ts";
+import { promptSender } from "./chat/promptSender.ts";
 import { rulesForBoard } from "./board/boardRules.ts";
 import { readSettings } from "./board/boardSettingsFile.ts";
 import { createSurfaces, type Surfaces } from "./surface.ts";
@@ -33,6 +35,7 @@ import type { Providers } from "./providers/providers.ts";
 import type { Voice } from "./voice/voice.ts";
 import { createQuietVolume, type QuietVolume } from "./voice/quietVolume.ts";
 import type { Devices } from "./devices/devices.ts";
+import { createSpeech, type Speech } from "./voice/speech.ts";
 import { messageOf, sendJson, statusOf } from "./http.ts";
 import { latestMain } from "./git/branch.ts";
 import { gitError } from "./git/git.ts";
@@ -86,6 +89,7 @@ import { createRoutineScheduler, runMode, type RoutineNote, type RoutineSchedule
 import { fileLock, type SchedulerLock } from "./routines/routineLock.ts";
 import { createAppSettings, type AppSettingsStore } from "./settings/appSettings.ts";
 import { appSettingRoutes } from "./settings/routes.ts";
+import { openTracker } from "./chat/openChanges.ts";
 
 // A provider's own figures can trail its reset time by a little.
 const USAGE_RESET_GRACE_MS = 60_000;
@@ -99,6 +103,7 @@ export interface AppOptions {
   voice: Voice;
   // Turns the Mac's volume down while the user dictates.
   quietVolume?: QuietVolume;
+  speech?: Speech;
   devices: Devices;
   // The port the page and the board rules use to reach this host.
   port: number;
@@ -145,7 +150,7 @@ export interface SwitchRun {
   // The transcript's length when the switch began. What comes after, the summary turn, stays off screen.
   at: number;
   cancelled: boolean;
-  held: { text: unknown; attachments: unknown }[];
+  held: { text: unknown; attachments: unknown; note?: string | undefined }[];
   // The chat has moved or stayed, and only the held messages are still going out.
   settled?: boolean;
   // Settles once the held messages are out.
@@ -159,7 +164,8 @@ export interface Store {
   switching: Map<string, SwitchRun>;
   sidebarState: SidebarState;
   starting: Map<string, Promise<void>>;
-  clients: Set<{ write(chunk: string): unknown; changes?: boolean }>;
+  // changes: only changed fields. openChanges: the open chats as deltas too.
+  clients: Set<{ write(chunk: string): unknown; changes?: boolean; openChanges?: boolean }>;
   catalogTimer: NodeJS.Timeout | undefined;
   deletedIds: Set<string>;
   unreadIds: Set<string>;
@@ -178,6 +184,7 @@ export interface Store {
   unsent: Set<string>;
   // Idle chats the host is closing. Loading one waits for its close.
   closing: Map<string, Promise<void>>;
+  loading: Map<string, Promise<SessionState | undefined>>;
   boardChanges: number;
 }
 
@@ -195,6 +202,7 @@ export interface App {
   // Opens a shell's stream for an upgrade request, or ends the socket with 403 when the guard refuses it.
   openTerminalStream(address: URL, req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void>;
   chatFolders: ChatFolders;
+  tellChat(sessionId: string, folder: string, text: string): Promise<void>;
   routines: RoutineScheduler;
   routineTools: RoutineToolHost;
   queues: QueueRunner;
@@ -212,6 +220,7 @@ export interface Host {
   surfaces: Surfaces;
   voice: Voice;
   quietVolume: QuietVolume;
+  speech: Speech;
   devices: Devices;
   store: Store;
   suggestions: TaskSuggestions;
@@ -262,7 +271,7 @@ export interface Host {
   createWorktree(folder: string, gitRef: string, providerId: string, options?: Pick<WorktreeOptions, "name" | "branch">): Promise<CreatedWorktree>;
 }
 
-export function createApp({ providers, desk, voice, quietVolume = createQuietVolume(), devices, port, token, paths, savedUsage = createUsageStore(paths.usage), harnessCommands = createHarnessCommands(paths.harnessCommands), sak = createHostSak(paths.sak), cwd, suggestions = createTaskSuggestions(paths.suggestions), archiveOffers = createArchiveOffers(paths.archiveOffers), browser = createBrowser(paths.browserPages), simulator = createSimulator({ logDir: paths.simulatorLogs }), builds = createBuilds({ dir: paths.simulatorBuilds }), hostTools = createHostTools(hostToolGroups({ sessionOf: (id) => providers.getSession(id), setPlan: (id, entries) => providers.forSession(id).setPlan(id, entries), planTool: () => appSettings.read().planTool, suggestions, archiveOffers, browser, simulator, builds, devices }), { builder: builderFolder(paths.chatHome) }), terminals = createTerminals(), remote, routines: routineOptions = {}, appSettings = createAppSettings(paths.appSettings), keepAwake }: AppOptions): App {
+export function createApp({ providers, desk, voice, quietVolume = createQuietVolume(), devices, port, token, paths, speech = createSpeech({ settingsFile: paths.speech, modelsDir: paths.voiceModels }), savedUsage = createUsageStore(paths.usage), harnessCommands = createHarnessCommands(paths.harnessCommands), sak = createHostSak(paths.sak), cwd, suggestions = createTaskSuggestions(paths.suggestions), archiveOffers = createArchiveOffers(paths.archiveOffers), browser = createBrowser(paths.browserPages), simulator = createSimulator({ logDir: paths.simulatorLogs }), builds = createBuilds({ dir: paths.simulatorBuilds }), hostTools = createHostTools(hostToolGroups({ sessionOf: (id) => providers.getSession(id), setPlan: (id, entries) => providers.forSession(id).setPlan(id, entries), planTool: () => appSettings.read().planTool, suggestions, archiveOffers, browser, simulator, builds, devices }), { builder: builderFolder(paths.chatHome) }), terminals = createTerminals(), remote, routines: routineOptions = {}, appSettings = createAppSettings(paths.appSettings), keepAwake }: AppOptions): App {
   const chatRecords: ChatRecords = providers.records;
   const surfaces = createSurfaces(desk, { alive: (id) => Boolean(providers.getSession(id)) });
   const locateProject = createProjectLocator();
@@ -312,6 +321,7 @@ export function createApp({ providers, desk, voice, quietVolume = createQuietVol
     switching: new Map(),
     unsent: new Set<string>(),
     closing: new Map(),
+    loading: new Map(),
     boardChanges: 0,
   };
   // Before the first catalog, which leaves routine runs out of the sidebar.
@@ -360,25 +370,28 @@ export function createApp({ providers, desk, voice, quietVolume = createQuietVol
   store.snapshot = { ...store.snapshot, app: { desktop: Boolean(keepAwake), ...appSettings.read() } };
   holdAwake(store.snapshot.app.keepAwake);
 
-  // A running turn changes its session with every streamed chunk, and each publish presents every open
-  // session again and sends the whole open list, whole transcripts included. While a turn runs, its changes
-  // go out at most once per OPEN_FRAME_MS: the first at once, the rest together at the end of the frame.
-  // A change to a session that is not running goes out at once, so the end of a turn is never late.
+  // Coalesce streaming chunks, but publish the end of a turn immediately.
   const OPEN_FRAME_MS = 33;
+  const REPLAY_FRAME_MS = 100;
   // Whether a change waiting for the frame clears the banner. Decided when the change arrives, as an
   // immediate publish would, and dropped when a newer error is published before the frame ends.
   let openClears = false;
   let openTimer: ReturnType<typeof setTimeout> | undefined;
+  let openDue = 0;
   let openPublishedAt = 0;
-  // The JSON of each snapshot field as the pages last got it.
   const sentFields = new Map<string, string>();
+  const openChanges = openTracker();
   const usageRefreshes = new Map<string, number>();
   const usageResets = new Map<string, ReturnType<typeof setTimeout>>();
   const usageReadAt = new Map<string, number>();
 
-  function publishOpenSoon() {
-    if (openTimer) return;
-    const wait = openPublishedAt + OPEN_FRAME_MS - Date.now();
+  function publishOpenSoon(delay = 0) {
+    const due = Math.max(Date.now() + delay, openPublishedAt + OPEN_FRAME_MS);
+    if (openTimer && openDue <= due) return;
+    clearTimeout(openTimer);
+    openTimer = undefined;
+    openDue = due;
+    const wait = due - Date.now();
     if (wait <= 0) publishOpen();
     else openTimer = setTimeout(publishOpen, wait);
   }
@@ -431,7 +444,8 @@ export function createApp({ providers, desk, voice, quietVolume = createQuietVol
       return;
     }
     if ("error" in clearedBy(provider)) openClears = true;
-    if (session.status === "running") publishOpenSoon();
+    if (store.loading.has(session.id)) publishOpenSoon(REPLAY_FRAME_MS);
+    else if (session.status === "running") publishOpenSoon();
     else publishOpen();
     if (becameIdle) {
       providers.remember(session, provider);
@@ -650,6 +664,7 @@ export function createApp({ providers, desk, voice, quietVolume = createQuietVol
   function followOpenSessions() {
     let followed = false;
     for (const id of desk.ids()) {
+      if (store.loading.has(id)) continue;
       if (providers.forSession(id).followTurn?.(id, store.diskWorking.includes(id))) followed = true;
     }
     return followed;
@@ -732,12 +747,13 @@ export function createApp({ providers, desk, voice, quietVolume = createQuietVol
   const stampWaits = createWaitClock();
 
   function needsYou(): Wait[] {
-    const chatHome = canonicalCwd(paths.chatHome);
+    let chatHome = "";
     const waits = providers.list().flatMap((provider) =>
       provider.sessions().flatMap((session) => {
         const prompt = browser.prompt(session.id);
         const cards = waitCards(session, prompt ? { id: prompt.id, permission: presentPrompt(prompt) } : null);
         if (!cards.length) return [];
+        chatHome ||= canonicalCwd(paths.chatHome);
         const chat = canonicalCwd(session.cwd) === chatHome;
         const home = sidebarHome(session.cwd);
         const folder = chat ? "" : store.snapshot.projects.find((project) => project.cwd === home)?.name || path.basename(home);
@@ -772,7 +788,7 @@ export function createApp({ providers, desk, voice, quietVolume = createQuietVol
         const gone = store.goneFolders.get(id);
         // A routine run is in no sidebar list, so its name from sidebar.json comes along here.
         const title = store.sidebarState.titles[id] || providers.catalogTitle(id);
-        return { ...presented, title, provider: provider.id, suggestions: suggestions.list(id), ...(archiveOffers.has(id) ? { archiveOffer: true as const } : {}), ...(gone ? { folderGone: gone } : {}) };
+        return { ...presented, title, provider: provider.id, suggestions: suggestions.list(id), ...(archiveOffers.has(id) ? { archiveOffer: true as const } : {}), ...(gone ? { folderGone: gone } : {}), ...(store.loading.has(id) ? { loading: true as const, modeId: "" } : {}) };
       })
       .filter((view): view is OpenSession => Boolean(view));
   }
@@ -932,6 +948,10 @@ export function createApp({ providers, desk, voice, quietVolume = createQuietVol
   }
 
   function catalogSnapshot(): Pick<Snapshot, "projects" | "chats" | "tickets" | "notices"> {
+    return withRealPaths(buildCatalog);
+  }
+
+  function buildCatalog(): Pick<Snapshot, "projects" | "chats" | "tickets" | "notices"> {
     const home = paths.chatHome;
     store.sidebarState = currentSidebar(store.sidebarState, paths.sidebar);
     const before = store.sidebarState.chatIds.length;
@@ -999,21 +1019,24 @@ export function createApp({ providers, desk, voice, quietVolume = createQuietVol
         // The next launch then waits for its reads.
       }
     }
-    // Pages hold the whole snapshot from connecting, so each event carries only the fields whose JSON changed.
-    // A page that did not ask for changes still gets the whole snapshot.
     const changed: string[] = [];
     for (const [key, value] of Object.entries(store.snapshot)) {
+      if (key === "open") continue;
       const json = JSON.stringify(value);
       if (sentFields.get(key) === json) continue;
       sentFields.set(key, json);
       changed.push(`${JSON.stringify(key)}:${json}`);
     }
-    if (!changed.length) return;
-    const payload = `data: {${changed.join(",")}}\n\n`;
+    const open = "open" in partial ? openChanges(store.snapshot.open) : null;
+    if (!changed.length && !open) return;
+    const event = (extra?: string) => `data: {${(extra ? [...changed, extra] : changed).join(",")}}\n\n`;
+    let delta = "";
+    let fields = "";
     let whole = "";
     for (const client of store.clients) {
-      if (client.changes) client.write(payload);
-      else client.write((whole ||= `data: {${[...sentFields].map(([key, json]) => `${JSON.stringify(key)}:${json}`).join(",")}}\n\n`));
+      if (client.openChanges) client.write(delta ||= event(open ? `"openChanges":${JSON.stringify(open)}` : undefined));
+      else if (client.changes) client.write(fields ||= event(open ? `"open":${JSON.stringify(store.snapshot.open)}` : undefined));
+      else client.write(whole ||= `data: ${JSON.stringify(store.snapshot)}\n\n`);
     }
   }
 
@@ -1027,6 +1050,7 @@ export function createApp({ providers, desk, voice, quietVolume = createQuietVol
     surfaces,
     voice,
     quietVolume,
+    speech,
     devices,
     store,
     suggestions,
@@ -1067,6 +1091,12 @@ export function createApp({ providers, desk, voice, quietVolume = createQuietVol
     pollUsage,
     createWorktree,
   };
+  const prompts = promptSender(host);
+  async function tellChat(sessionId: string, folder: string, text: string) {
+    const refused = prompts.refusal(sessionId);
+    if (refused) throw new Error(refused);
+    await prompts.deliver(sessionId, text, { folder });
+  }
   const board = boardServices(host);
   const boardRequest = boardCall(board);
   const queueRunner = createQueueRunner({
@@ -1089,12 +1119,7 @@ export function createApp({ providers, desk, voice, quietVolume = createQuietVol
         const pr = await readPullRequest(folder);
         return pr ? { number: pr.number, url: pr.url, status: pr.status, ...(pr.draft ? { draft: true } : {}) } : null;
       },
-      async tell(sessionId, folder, text) {
-        const provider = providers.forSession(sessionId);
-        await ensureProvider(provider);
-        if (!provider.getSession(sessionId)) await provider.loadSession(sessionId, folder, { rules: sessionRules(folder, null, sessionId) });
-        provider.followUp(sessionId, text).catch(sessionError(sessionId, provider));
-      },
+      tell: tellChat,
       file(queue, sessionId) {
         const home = sidebarHome(queue.cwd);
         changeSidebar((state) => moveToFolder(addFolder(state, home, queue.parent.title || `Ticket ${queue.parent.id}`, queue.folderId), [sessionId], queue.folderId));
@@ -1173,6 +1198,7 @@ export function createApp({ providers, desk, voice, quietVolume = createQuietVol
     openBrowserLink: guardedBrowserLink,
     openTerminalStream: guardedTerminalStream,
     chatFolders,
+    tellChat,
     routines,
     queues: queueRunner,
     boardCall: boardRequest,
@@ -1223,8 +1249,8 @@ export function builderFolder(chatHome: string) {
 }
 
 // The host's MCP tool groups: the plan, task suggestions, the archive offer, the chat id, the board, the browser pane, the simulators,
-// pr_status, chat folders, routines and queues.
-export function hostToolGroups({ sessionOf, setPlan, planTool, suggestions, archiveOffers, browser, simulator, builds, devices, folders, routines, queues, board, ticketStarts }: { sessionOf: (id: string) => SessionState | null | undefined; setPlan: PlanHost["setPlan"]; planTool: () => boolean; suggestions: TaskSuggestions; archiveOffers: ArchiveOffers; browser: Browser; simulator: Simulator; builds: Builds; devices: Devices; folders?: ChatFolders; routines?: () => RoutineToolHost; queues?: () => QueueRunner; board?: BoardCall; ticketStarts?: () => TicketStarts }) {
+// pr_status, chat folders, messages to other chats, routines and queues.
+export function hostToolGroups({ sessionOf, setPlan, planTool, suggestions, archiveOffers, browser, simulator, builds, devices, folders, chats, routines, queues, board, ticketStarts }: { sessionOf: (id: string) => SessionState | null | undefined; setPlan: PlanHost["setPlan"]; planTool: () => boolean; suggestions: TaskSuggestions; archiveOffers: ArchiveOffers; browser: Browser; simulator: Simulator; builds: Builds; devices: Devices; folders?: ChatFolders; chats?: ChatSender; routines?: () => RoutineToolHost; queues?: () => QueueRunner; board?: BoardCall; ticketStarts?: () => TicketStarts }) {
   const modeOf = (id: string) => sessionOf(id)?.modeId ?? null;
   return [
     { ...planTools({ sessionOf, setPlan }), enabled: planTool },
@@ -1241,6 +1267,7 @@ export function hostToolGroups({ sessionOf, setPlan, planTool, suggestions, arch
     }),
     pullRequestTools((id) => sessionOf(id)?.cwd ?? null),
     ...(folders ? [folderTools(folders)] : []),
+    ...(chats ? [sendTools(chats)] : []),
     ...(routines ? [routineTools(routines, browser, { modeOf })] : []),
     ...(queues ? [queueTools(queues)] : []),
   ];

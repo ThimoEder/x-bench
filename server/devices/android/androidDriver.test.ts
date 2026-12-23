@@ -96,6 +96,41 @@ test("the list holds running devices by their AVD name and the emulators that ar
   await assert.rejects(android.boot({ ...PIXEL, id: "192.168.1.9:5555", booted: false, state: "unauthorized" }), /Connect it over adb first/);
 });
 
+test("closing an emulator waits until adb no longer lists it", async () => {
+  const answers: Record<string, string> = { "adb devices -l": "List of devices attached\nemulator-5554          offline transport_id:2\n" };
+  const adb = fakeAdb(answers);
+  let lists = 0;
+  const android = createAndroidDriver({
+    adb: "adb",
+    helpers: noHelpers,
+    controls: fakeControls(false).controls,
+    run: async (command, args) => {
+      const listed = args[0] === "devices" && (lists += 1) > 1;
+      const result = await adb.run(command, args);
+      return listed ? { stdout: Buffer.from("List of devices attached\n") } : result;
+    },
+  });
+  test.after(() => android.close());
+  await android.shutdown(PIXEL);
+  assert.deepEqual(adb.ran, ["adb -s emulator-5554 emu kill", "adb devices -l", "adb devices -l"]);
+});
+
+test("an emulator closed while it starts ends its start", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "x-bench-android-"));
+  test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const emulator = path.join(dir, "emulator");
+  fs.writeFileSync(emulator, "#!/bin/sh\n", { mode: 0o755 });
+  const { driver: android } = driver({ "adb devices -l": "List of devices attached\n" }, { emulator });
+  const started = android.boot({ ...PIXEL, id: "avd:Pixel_9", booted: false, state: "stopped" });
+  await android.shutdown(PIXEL);
+  await assert.rejects(started, /Pixel 9 was closed while it was starting/);
+});
+
+test("an emulator whose console refuses the kill says why", async () => {
+  const { driver: android } = driver({ "adb -s emulator-5554 emu kill": "KO: authentication token does not match\n" });
+  await assert.rejects(android.shutdown(PIXEL), /Pixel 9 did not close: authentication token does not match/);
+});
+
 test("touches, keys and text go through scrcpy in pixels", async () => {
   const { controls, sent } = fakeControls();
   const { driver: android, ran } = driver({}, { controls });

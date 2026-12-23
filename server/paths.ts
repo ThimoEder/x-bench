@@ -43,6 +43,7 @@ export function xBenchPaths(home = os.homedir(), env: NodeJS.ProcessEnv = proces
     simulatorLogs: file("simulator-logs"),
     voiceModels: file("models"),
     remoteSettings: env.X_BENCH_REMOTE || secret("remote.json"),
+    speech: file("speech.json"),
     remoteDevices: file("remote-devices.json"),
     remoteCa: file("remote-ca"),
     launchToken: (port: number) => file(`launch-token-${port}`),

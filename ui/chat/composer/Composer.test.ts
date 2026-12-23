@@ -654,3 +654,18 @@ test("a chat's + menu only attaches files", async () => {
   await act(async () => click(plus));
   assert.deepEqual(texts(container, ".plus-list [role=menuitem] span"), ["Attach files"]);
 });
+
+test("words from a call come back to the message box when the draft has no folder", async () => {
+  const voiceSend: NonNullable<ComposerProps["voiceSend"]> = { current: null };
+  const { box } = await mount({
+    session: session({ cwd: "" }),
+    voiceSend,
+    onCommit: async () => {
+      throw new Error("Choose a folder");
+    },
+  });
+  await act(async () => {
+    await assert.rejects(async () => voiceSend.current?.("fix the tests", "now"), /Choose a folder/);
+  });
+  assert.equal(box.value, "fix the tests");
+});

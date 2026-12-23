@@ -41,7 +41,7 @@ export interface SidebarProps {
   busy: boolean;
   onNew: () => void;
   onOpen: (session: SidebarSession) => void;
-  onChat?: (cwd: string) => void;
+  onChat?: (cwd: string, folderId?: string) => void;
   onStartChat?: () => void;
   onSurface?: (surface: Surface) => void;
   onOpenProject?: (cwd: string) => void;
@@ -134,6 +134,8 @@ export const Sidebar = memo(function Sidebar({ snapshot, busy, onNew, onOpen, on
   const list: SidebarList = {
     call,
     onOpen,
+    onChat,
+    busy,
     attention,
     working,
     unread,

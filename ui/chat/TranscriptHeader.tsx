@@ -13,6 +13,8 @@ import { ServiceNotices } from "../ServiceNotices.tsx";
 import { PullChip, PullNotice, usePullRequest } from "../git/PullRequest.tsx";
 import { CloseIcon } from "../icons.tsx";
 import { PlanShelf } from "./PlanShelf.tsx";
+import { FolderIcon } from "../sidebar/icons.tsx";
+import type { DraftLanding } from "./useDraftSession.ts";
 import type { SessionCall, TranscriptSession } from "./Transcript.tsx";
 
 export interface TranscriptHeaderProps {
@@ -51,13 +53,14 @@ export interface SessionShelfProps {
   onOpenFolder?: (sessionId: string, path: string | undefined) => void | Promise<unknown>;
   worktree?: WorktreePlan;
   onWorktree?: (plan: WorktreePlan) => void;
+  landing?: DraftLanding | undefined;
   // The session's shells, and whether the dock shows them.
   shells?: ShellView[];
   terminalOpen?: boolean;
 }
 
 // The shelf over the composer: folder and branch for a draft, the terminal, branch, pull request, diff count and the agent's plan for a session.
-export function SessionShelf({ session, plain, drafting, running, act, onCwd, onOpenFolder, worktree, onWorktree, shells, terminalOpen = false }: SessionShelfProps) {
+export function SessionShelf({ session, plain, drafting, running, act, onCwd, onOpenFolder, worktree, onWorktree, landing, shells, terminalOpen = false }: SessionShelfProps) {
   const { call, projects, platform, openReview, toggleTerminal, notices, dismissNotice } = useDesk();
   const [branch, setBranch] = useState("");
   const { pr, refresh: refreshPull } = usePullRequest(act, running, !plain && !drafting && Boolean(branch), `${session.cwd}\n${branch}`);
@@ -81,6 +84,15 @@ export function SessionShelf({ session, plain, drafting, running, act, onCwd, on
               onWorktree={onWorktree}
               onOpenFolder={(next) => onCwd?.(next)}
             />
+            {landing ? (
+              <span className="branch-chip landing-chip" data-testid="landing-folder" title={`The chat lands in ${landing.name}`}>
+                <FolderIcon open={false} />
+                <span className="branch-name">{landing.name}</span>
+                <button type="button" className="landing-clear" aria-label={`Start outside ${landing.name}`} onClick={landing.onClear}>
+                  <CloseIcon />
+                </button>
+              </span>
+            ) : null}
           </div>
         ) : (
           <div className="shelf-picks">

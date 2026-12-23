@@ -9,6 +9,7 @@ import { catalogFor } from "./chat/composer/draftConfig.ts";
 import { usePickMemory } from "./chat/composer/usePickMemory.ts";
 import { useDraftSession } from "./chat/useDraftSession.ts";
 import { DeskContext, type Desk } from "./deskContext.ts";
+import { shareEqual } from "./shareEqual.ts";
 import { IdleRail } from "./dock/Dock.tsx";
 import { DockSlot } from "./dock/DockSlot.tsx";
 import { deskWithOpening, sessionsForDesk, withFirstMessage, type ShownSession } from "./dock/deskView.ts";
@@ -32,6 +33,7 @@ import { useLayout } from "./useLayout.ts";
 import { useMediaMatch } from "./useMediaMatch.ts";
 import { usePresence } from "./usePresence.ts";
 import { useSnapshot, type PageSnapshot } from "./useSnapshot.ts";
+import { useStableCallback } from "./useStableCallback.ts";
 import { SpeechModel } from "./voice/SpeechModel.tsx";
 import { WorkspaceBar } from "./WorkspaceBar.tsx";
 
@@ -50,7 +52,7 @@ function withSidebarRow<T extends ShownSession>(
 
 export function App() {
   const { call, notice, setNotice, clearNotice } = useCall();
-  const { snapshot, ready, live, onboarded, markOnboarded, switching, chatting, requestSurface } = useSnapshot(call);
+  const { snapshot, ready, live, onboarded, markOnboarded, switching, chatting, requestSurface, loadOlder } = useSnapshot(call);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [railHost, setRailHost] = useState<HTMLDivElement | null>(null);
   // A phone shows the dock full screen, with its rail inside.
@@ -71,7 +73,10 @@ export function App() {
     snapshot, ready, call, clearNotice, view, navigate, opener, dropDraft: draft.drop, forgetBoardSite: boardSite.forget, setFocusId, requestSurface,
   });
   const shown = <T extends ShownSession>(session: T) => withFirstMessage(withSidebarRow(session, snapshot.projects, snapshot.chats), draft.firstMessage);
-  const openSessions = switching ? [] : sessionsForDesk<ShownSession>(hostDesk.map(shown), draft.handoff ? shown(draft.handoff) : null);
+  // shown copies a session it changes, so sharing keeps an unchanged pane's session the same object.
+  const lastSessions = useRef<ShownSession[]>([]);
+  const openSessions = shareEqual(lastSessions.current, switching ? [] : sessionsForDesk<ShownSession>(hostDesk.map(shown), draft.handoff ? shown(draft.handoff) : null));
+  lastSessions.current = openSessions;
   const focus = draft.drafting ? null : (openSessions.find((session) => session.id === focusId) || openSessions[0] || null);
   const layout = useLayout(focus?.id ?? null, view.page === "board");
   const dock = useDock({
@@ -103,11 +108,15 @@ export function App() {
     else if (chat) draft.openDraft();
   }
 
-  const desk: Desk = {
-    call, notices, dismissNotice, tickets: snapshot.tickets, projects: snapshot.projects, platform: snapshot.platform,
-    openFile: dock.openFile, openReview: dock.openReview, toggleTerminal: dock.toggleTerminal, openProject: actions.openProject,
-    createBoard: actions.setCreateBoard,
-  };
+  const openFile = useStableCallback(dock.openFile);
+  const openReview = useStableCallback(dock.openReview);
+  const toggleTerminal = useStableCallback(dock.toggleTerminal);
+  const openProject = useStableCallback(actions.openProject);
+  const { tickets, projects, platform } = snapshot;
+  // A new desk re-renders every pane, so it changes only with its own parts.
+  const desk = useMemo<Desk>(() => ({
+    call, loadOlder, notices, dismissNotice, tickets, projects, platform, openFile, openReview, toggleTerminal, openProject, createBoard: actions.setCreateBoard,
+  }), [call, loadOlder, notices, dismissNotice, tickets, projects, platform, openFile, openReview, toggleTerminal, openProject, actions.setCreateBoard]);
 
   if (!ready) {
     return (

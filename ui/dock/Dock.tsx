@@ -136,7 +136,10 @@ export function Dock({ session, call, onClose, onOpen, open = false, railHost = 
   const running = useRef(session.status === "running");
   running.current = session.status === "running";
   const [tip] = useState(railTipBridge);
-  const [changeScope, setChangeScope] = useState<ChangeScope>("head");
+  const [scopeChoice, setScopeChoice] = useState<ChangeScope>("head");
+  const [openedOnBranch, setOpenedOnBranch] = useState(false);
+  const changeScope = openedOnBranch ? "main" : scopeChoice;
+  const scopeUndecided = useRef(false);
   const [changesSlot, setChangesSlot] = useState<HTMLElement | null>(null);
   const [changeFiles, setChangeFiles] = useState<ListedFile[]>([]);
   const [patches, setPatches] = useState<Record<string, string>>({});
@@ -182,7 +185,9 @@ export function Dock({ session, call, onClose, onOpen, open = false, railHost = 
     setSplit(place?.split ?? null);
     setChangeFiles([]);
     setPatches({});
-    setChangeScope(place?.scope ?? "head");
+    setScopeChoice(place?.scope ?? "head");
+    setOpenedOnBranch(false);
+    scopeUndecided.current = place?.scope !== "main";
     setActivePath(place?.change ?? "");
     setFocus(place?.change ? { path: place.change, nonce: Date.now() } : null);
     setDevice(place?.device ?? "");
@@ -200,12 +205,12 @@ export function Dock({ session, call, onClose, onOpen, open = false, railHost = 
     dockPlaces.save(session.id, {
       tab,
       split: split ?? undefined,
-      scope: changeScope,
+      scope: scopeChoice,
       change: typeof activePath === "string" ? activePath : undefined,
       file: view?.path,
       device: device || undefined,
     });
-  }, [placeOf, session.id, tab, split, changeScope, activePath, view?.path, device]);
+  }, [placeOf, session.id, tab, split, scopeChoice, activePath, view?.path, device]);
 
   // A split whose surface is gone, such as Browser in a plain browser, waits hidden until it comes back.
   const available: Record<DockTab, boolean> = {
@@ -341,11 +346,20 @@ export function Dock({ session, call, onClose, onOpen, open = false, railHost = 
   const diffCall = useStableCallback(bound);
 
   function chooseScope(next: ChangeScope) {
-    patchTicket.current += 1;
-    filesKeyRef.current = "";
-    setChangeFiles([]);
-    setPatches({});
-    setChangeScope(next);
+    if (next !== changeScope) {
+      patchTicket.current += 1;
+      filesKeyRef.current = "";
+      setChangeFiles([]);
+      setPatches({});
+    }
+    setScopeChoice(next);
+    setOpenedOnBranch(false);
+    scopeUndecided.current = false;
+  }
+
+  function decideScope(scope: ChangeScope) {
+    scopeUndecided.current = false;
+    setOpenedOnBranch(scope === "main");
   }
 
   function onReviewFiles(files: ListedFile[], root: string) {
@@ -575,6 +589,8 @@ export function Dock({ session, call, onClose, onOpen, open = false, railHost = 
                 reviewNonce={reviewNonce}
                 scope={changeScope}
                 onScope={chooseScope}
+                undecided={scopeUndecided}
+                onDecide={decideScope}
                 headSlot={changesSlot}
               />
             ) : null}

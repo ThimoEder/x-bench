@@ -9,15 +9,17 @@ export interface FollowState {
   lastTop: number;
 }
 
-// gap is the distance left to the bottom. pinning marks a scroll the page made itself.
+// gap is the distance left to the bottom. pinning marks a scroll the page made itself. resized says the list's
+// own box changed since lastTop was read: a list that grows taller moves scrollTop up without the reader.
 export interface FollowEvent {
   pinning: boolean;
+  resized: boolean;
   scrollTop: number;
   gap: number;
 }
 
 export function followScroll(state: FollowState, event: FollowEvent): FollowState {
-  const scrolledUp = state.lastTop - event.scrollTop > 1;
+  const scrolledUp = !event.resized && state.lastTop - event.scrollTop > 1;
   const next = { stick: state.stick, lastTop: event.scrollTop };
   if (event.pinning) return next;
   if (scrolledUp) next.stick = event.gap < STICK_GAP;
@@ -26,12 +28,12 @@ export function followScroll(state: FollowState, event: FollowEvent): FollowStat
 }
 
 // Changes when the transcript gains an item or its last item grows, so the list can tell the reader
-// something new arrived below.
-export function transcriptMark(transcript: readonly PresentedItem[]): string {
+// something new arrived below. earlier keeps it still while older items load in front.
+export function transcriptMark(transcript: readonly PresentedItem[], earlier = 0): string {
   const last = transcript.at(-1);
   if (!last) return "0";
   const size = last.type === "tool" ? `${last.status}:${last.outputPreview.length}` : String(last.text.length);
-  return `${transcript.length}:${last.id}:${size}`;
+  return `${earlier + transcript.length}:${last.id}:${size}`;
 }
 
 export const GLIDE_MS = 260;

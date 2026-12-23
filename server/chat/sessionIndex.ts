@@ -9,7 +9,7 @@
 
 import { z } from "zod";
 import { listOf } from "../../bridge/lenient.ts";
-import { fileStamp, loadDurable, saveDurable } from "../jsonFile.ts";
+import { loadDurable, saveDurable, turnStamp } from "../jsonFile.ts";
 
 export interface IndexedSession {
   id: string;
@@ -67,9 +67,10 @@ export function notePreset(index: SessionIndexStore, harnessId: string, preset: 
 export function createSessionIndex(file: string): SessionIndexStore {
   // Read on every published snapshot, so the file is parsed again only when it changed.
   let cached: { stamp: string; rows: IndexedSession[]; byId: Map<string, IndexedSession>; byHarness: Map<string, IndexedSession> } | null = null;
+  const stampOf = turnStamp(file);
 
   function load() {
-    const stamp = fileStamp(file);
+    const stamp = stampOf();
     if (cached?.stamp !== stamp) {
       const rows = loadDurable(file, parse, []);
       cached = { stamp, rows, byId: new Map(rows.map((row) => [row.id, row])), byHarness: harnessMap(rows) };

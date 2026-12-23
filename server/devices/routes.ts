@@ -1,5 +1,5 @@
-// Device routes: the device list, the devices that can be started and starting one, a screen frame, touch
-// input, the tools the Device tab needs, focus for a launched app's card, and the live stream. The simulator's
+// Device routes: the device list, the devices that can be started, starting and closing one, a screen frame,
+// touch input, the tools the Device tab needs, focus for a launched app's card, and the live stream. The simulator's
 // drivers do the work for each platform.
 
 import type { IncomingMessage } from "node:http";
@@ -81,6 +81,21 @@ export function deviceRoutes(host: Host): Route[] {
           sendJson(res, 200, { id: started.id });
         } catch (error) {
           sendJson(res, statusOf(error, 500), { error: messageOf(error) || "Couldn't start the device" });
+        }
+      },
+    }),
+    route({
+      method: "POST",
+      path: "/api/devices/shutdown",
+      body: z.object({ id: Text, name: Text }),
+      async handle({ res, body }) {
+        try {
+          const device = await devices.running(body.id, body.name);
+          if (device) await simulator.shutdown(device);
+          await devices.forget(body.id);
+          sendJson(res, 200, { ok: true });
+        } catch (error) {
+          sendJson(res, statusOf(error, 500), { error: messageOf(error) || "Couldn't close the device" });
         }
       },
     }),

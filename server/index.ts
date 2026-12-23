@@ -21,9 +21,11 @@ import { appendBtwHistory, clearBtwHistory, loadBtwHistory, ownBtwDir } from "./
 import { findSessionDir } from "../bridge/grok/sessionFiles.ts";
 import { builderFolder, createApp, hostToolGroups } from "./app.ts";
 import type { ChatFolders } from "./sidebar/folderTools.ts";
+import type { ChatSender } from "./chat/sendToChat.ts";
 import { createDesk } from "./desk.ts";
 import { createVoice, modelDir } from "./voice/voice.ts";
 import { createQuietVolume } from "./voice/quietVolume.ts";
+import { createSpeech } from "./voice/speech.ts";
 import { createDevices } from "./devices/devices.ts";
 import { messageOf, sendJson } from "./http.ts";
 import { grokMessage, isParentPort, isStopMessage, keepAwakeMessage, listeningMessage, notifyMessage, openSessionOf, startOf, type ParentPort, type StartMessage } from "./parentPort.ts";
@@ -77,7 +79,11 @@ const folders: ChatFolders = {
   projectOf: (sessionId) => app.chatFolders.projectOf(sessionId),
   move: (cwd, sessionIds, name) => app.chatFolders.move(cwd, sessionIds, name),
 };
-const hostTools = createHostTools(hostToolGroups({ sessionOf: (id) => providers.getSession(id), setPlan: (id, entries) => providers.forSession(id).setPlan(id, entries), planTool: () => appSettings.read().planTool, suggestions, archiveOffers, browser, simulator, builds, devices, folders, routines: () => app.routineTools, queues: () => app.queues, board: (...request) => app.boardCall(...request), ticketStarts: () => app.ticketStarts }), { builder: builderFolder(paths.chatHome) });
+const chats: ChatSender = {
+  projectOf: (sessionId) => app.chatFolders.projectOf(sessionId),
+  send: (sessionId, cwd, text) => app.tellChat(sessionId, cwd, text),
+};
+const hostTools = createHostTools(hostToolGroups({ sessionOf: (id) => providers.getSession(id), setPlan: (id, entries) => providers.forSession(id).setPlan(id, entries), planTool: () => appSettings.read().planTool, suggestions, archiveOffers, browser, simulator, builds, devices, folders, chats, routines: () => app.routineTools, queues: () => app.queues, board: (...request) => app.boardCall(...request), ticketStarts: () => app.ticketStarts }), { builder: builderFolder(paths.chatHome) });
 const sessionTools = hostTools.sessionTools({ port, token });
 
 const grok = new GrokProvider({
@@ -137,6 +143,7 @@ const chatgpt = new ChatGptProvider({
 const providers = createProviders([claude, grok, chatgpt], sessionIndex, createProviderSettings(paths.providerSettings), createChatRecords(paths.chats));
 const terminals = createTerminals();
 const quietVolume = createQuietVolume();
+const speech = createSpeech({ settingsFile: paths.speech, modelsDir: paths.voiceModels });
 const remote = createRemote({
   port,
   token,
@@ -154,6 +161,7 @@ const app = createApp({
   desk: createDesk(),
   voice: createVoice({ modelDir: modelDir(paths.voiceModels) }),
   quietVolume,
+  speech,
   devices,
   port,
   token,

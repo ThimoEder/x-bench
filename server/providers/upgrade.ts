@@ -28,6 +28,7 @@ export interface UpgradeRoutes {
 
 export function createUpgradeRouter({ port, deviceStream, terminalStream, browserLink, hotReload }: UpgradeRoutes) {
   return (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    socket.on("error", () => {});
     if (refusePage(req, port)) {
       reject(socket, "403 Forbidden");
       return;

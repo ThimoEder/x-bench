@@ -63,7 +63,16 @@ export function createIosDriver(options: IosDriverOptions) {
       if (!/current state: Booted/i.test(messageOf(error))) throw error;
     }
     await run(xcrun, ["simctl", "bootstatus", device.id, "-b"], { timeoutMs: 240_000 });
+    if ((await list()).some((row) => row.id === device.id && !row.booted)) throw new Error(`${device.name} was closed while it was starting.`);
     return { ...device, booted: true, state: "booted" };
+  }
+
+  async function shutdown(device: Pick<SimDevice, "id">): Promise<void> {
+    try {
+      await run(xcrun, ["simctl", "shutdown", device.id], { timeoutMs: 60_000 });
+    } catch (error) {
+      if (!/current state: Shutdown/i.test(messageOf(error))) throw error;
+    }
   }
 
   // Pixels per point.
@@ -224,6 +233,7 @@ export function createIosDriver(options: IosDriverOptions) {
     status,
     list,
     boot,
+    shutdown,
     screenshot,
     frame,
     stream,

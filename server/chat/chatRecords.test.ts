@@ -42,6 +42,19 @@ test("a save right after another host's write keeps the record just saved", () =
   }
 });
 
+test("a switch another process writes shows from the next event loop turn on", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "x-bench-chats-"));
+  try {
+    const app = createChatRecords(dir);
+    assert.equal(app.chatOf("claude-1"), null);
+    writeFileSync(path.join(dir, "chat.json"), JSON.stringify(record("claude-1")));
+    await new Promise(setImmediate);
+    assert.equal(app.chatOf("claude-1"), "chat");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a record the disk refuses is reported and not kept", () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "x-bench-chats-"));
   try {

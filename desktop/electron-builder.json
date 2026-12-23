@@ -24,6 +24,7 @@
     "desktop/adapters/adapters.js",
     "desktop/adapters/adapterProcess.js",
     "desktop/licenses/licensesWindow.js",
+    "desktop/devices/deviceWindows.js",
     "desktop/unity/unity-view/build/unity_view.node",
     "desktop/preload.cjs",
     "desktop/browser/viewportBadge.cjs",
@@ -97,7 +98,8 @@
       "Contents/Resources/android-helper/xbench-encode"
     ],
     "extendInfo": {
-      "NSMicrophoneUsageDescription": "X Bench uses the microphone for dictation. The speech is transcribed on this Mac."
+      "NSMicrophoneUsageDescription": "X Bench uses the microphone for dictation and voice calls. The speech is transcribed on this Mac.",
+      "NSAppleEventsUsageDescription": "X Bench pauses Music and Spotify during a voice call and plays them again when it ends."
     }
   },
   "publish": {

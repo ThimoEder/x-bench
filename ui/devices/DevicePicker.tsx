@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { Device } from "../../server/devices/deviceMath.ts";
+import { closable, type Device } from "../../server/devices/deviceMath.ts";
 import { leaveRef } from "../leaveRef.ts";
-import { CaretIcon } from "../icons.tsx";
+import { CaretIcon, CloseIcon } from "../icons.tsx";
 
 // A simulator or emulator that is not running, as /api/devices/available lists it.
 export interface StartableDevice {
@@ -17,8 +17,10 @@ export interface DevicePickerProps {
   selectedId: string;
   // The device being started, while it boots.
   starting: string | null;
+  closing: string[];
   onSelect: (id: string) => void;
   onStart: (device: StartableDevice) => void;
+  onClose: (device: Device) => void;
   loadStartable: () => Promise<StartableDevice[]>;
 }
 
@@ -29,9 +31,7 @@ const STARTS: { platform: Platform; label: string }[] = [
   { platform: "android", label: "Start Android Emulator" },
 ];
 
-// The Device tab's device menu: the running devices, and below a line a submenu per platform with the
-// devices that can be started.
-export function DevicePicker({ devices, selectedId, starting, onSelect, onStart, loadStartable }: DevicePickerProps) {
+export function DevicePicker({ devices, selectedId, starting, closing, onSelect, onStart, onClose, loadStartable }: DevicePickerProps) {
   const [open, setOpen] = useState(false);
   const [sub, setSub] = useState<Platform | null>(null);
   const [startable, setStartable] = useState<StartableDevice[] | null>(null);
@@ -50,12 +50,10 @@ export function DevicePicker({ devices, selectedId, starting, onSelect, onStart,
   }, []);
   const items = useRef(new Map<Platform, HTMLButtonElement>());
   const selected = devices.find((device) => device.id === selectedId) || null;
+  const running = devices.map((device) => device.id).join(" ");
 
   useEffect(() => {
-    if (!open) {
-      setSub(null);
-      return undefined;
-    }
+    if (!open) return undefined;
     let cancelled = false;
     setFailed("");
     loadStartable()
@@ -65,6 +63,16 @@ export function DevicePicker({ devices, selectedId, starting, onSelect, onStart,
       .catch((error: unknown) => {
         if (!cancelled) setFailed(error instanceof Error ? error.message : "Couldn't list the devices");
       });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, loadStartable, running]);
+
+  useEffect(() => {
+    if (!open) {
+      setSub(null);
+      return undefined;
+    }
     function onPointerDown(event: PointerEvent) {
       const target = event.target as Node | null;
       if (!root.current?.contains(target) && !subRoot.current?.contains(target)) setOpen(false);
@@ -75,11 +83,10 @@ export function DevicePicker({ devices, selectedId, starting, onSelect, onStart,
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKey);
     return () => {
-      cancelled = true;
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [open, loadStartable]);
+  }, [open]);
 
   // Beside its item, to the right when it fits and else to the left, and within the window's height.
   useLayoutEffect(() => {
@@ -99,7 +106,7 @@ export function DevicePicker({ devices, selectedId, starting, onSelect, onStart,
     setPlace((current) => (current && current.top === top && current.left === left ? current : { top, left }));
   }, [sub, startable, failed]);
 
-  const label = starting ? `Starting ${starting}…` : selected ? `${selected.name}${selected.state === "unauthorized" ? " (not allowed)" : ""}` : devices.length ? "Choose a device" : "No device running";
+  const label = labelOf(devices, selected, starting, closing);
 
   function pick(id: string) {
     setOpen(false);
@@ -121,19 +128,24 @@ export function DevicePicker({ devices, selectedId, starting, onSelect, onStart,
         <div ref={leaveRef} className="device-menu-list" role="menu" aria-label="Devices">
           {devices.length ? (
             devices.map((device) => (
-              <button
-                key={device.id}
-                type="button"
-                role="menuitemradio"
-                aria-checked={device.id === selectedId}
-                data-device={device.id}
-                className={device.id === selectedId ? "active" : ""}
-                onClick={() => pick(device.id)}
-                onPointerEnter={() => setSub(null)}
-              >
-                {device.name}
-                {device.state === "unauthorized" ? " (not allowed)" : ""}
-              </button>
+              <div key={device.id} className="device-menu-row" onPointerEnter={() => setSub(null)}>
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={device.id === selectedId}
+                  data-device={device.id}
+                  className={device.id === selectedId ? "active" : ""}
+                  onClick={() => pick(device.id)}
+                >
+                  {nameOf(device)}
+                </button>
+                {closing.includes(device.id) ? <span className="device-menu-os">Closing…</span> : null}
+                {closable(device) && !closing.includes(device.id) ? (
+                  <button type="button" role="menuitem" className="device-menu-close" aria-label={`Close ${device.name}`} data-tip="Close" onClick={() => onClose(device)}>
+                    <CloseIcon />
+                  </button>
+                ) : null}
+              </div>
             ))
           ) : (
             <p className="device-menu-note">No simulator or emulator is running.</p>
@@ -185,6 +197,17 @@ export function DevicePicker({ devices, selectedId, starting, onSelect, onStart,
       ) : null}
     </div>
   );
+}
+
+function nameOf(device: Device): string {
+  return device.state === "unauthorized" ? `${device.name} (not allowed)` : device.name;
+}
+
+function labelOf(devices: Device[], selected: Device | null, starting: string | null, closing: string[]): string {
+  if (starting) return `Starting ${starting}…`;
+  if (!selected) return devices.length ? "Choose a device" : "No device running";
+  if (closing.includes(selected.id)) return `Closing ${selected.name}…`;
+  return nameOf(selected);
 }
 
 // iOS simulators by system, newest first, then by name; emulators by name.

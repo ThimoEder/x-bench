@@ -11,7 +11,7 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { z } from "zod";
-import { messageOf, type AcpOptions } from "../acp.ts";
+import { messageOf, withVoiceNoteBlocks, type AcpOptions } from "../acp.ts";
 import { AdapterClient, adapterEntry as entryOf, adapterEnvironment, stderrTail } from "../adapter.ts";
 import { collapseHome } from "../home.ts";
 import { composePrompt, type PromptBlock } from "../attachments.ts";
@@ -30,9 +30,12 @@ import type {
   SessionToolGrant,
   SideAnswer,
   SideEntry,
+  SideQuestionOptions,
   SteerOptions,
   SteerTiming,
 } from "../provider.ts";
+import { chatActivity, openClaudeSideChat } from "./sideChat.ts";
+import { createSideChats } from "./sideChats.ts";
 import type { ReducerEvent } from "../reducer.ts";
 import type { RpcNotification } from "../rpc.ts";
 import type { ToolCall, ToolFacts } from "../tools.ts";
@@ -130,6 +133,7 @@ interface WaitingSteer {
   sessionId: string;
   text: string;
   attachments: unknown;
+  note?: string;
   blocks: PromptBlock[];
 }
 
@@ -185,6 +189,9 @@ export interface ClaudeOptions extends AcpOptions, Omit<ClaudeRunSettings, "prob
   clearSideHistory?: (sessionId: string) => void;
 }
 
+const FAST_MODEL = "haiku";
+const FAST_SIDE_RULES = "You answer side questions about a coding chat. Each message gives the chat's recent activity, then the question. Answer in the form the question asks for, without tools.";
+
 export class ClaudeProvider extends AdapterClient implements Provider {
   readonly id = "claude";
   readonly label = "Claude";
@@ -230,6 +237,7 @@ export class ClaudeProvider extends AdapterClient implements Provider {
   private heldNotes = new Map<string, string[]>();
   // How often each session's side history was cleared, so an answer still on its way is not saved after a clear.
   private sideClears = new Map<string, number>();
+  private sideChats = createSideChats();
   // The command the adapter started by itself, by session, while no prompt of this app's was open.
   private ownCommands = new Map<string, string>();
 
@@ -359,6 +367,7 @@ export class ClaudeProvider extends AdapterClient implements Provider {
 
   override async stop() {
     this.invalidateUsage();
+    this.sideChats.closeAll();
     await super.stop();
   }
 
@@ -655,22 +664,34 @@ export class ClaudeProvider extends AdapterClient implements Provider {
 
   // A side question (/btw): Claude Code's own, through the adapter's _session/btw (patched in). Claude answers
   // from the conversation without tools, also while a turn runs, and the exchange stays out of the thread.
-  async sideQuestion(sessionId: string, question: string): Promise<SideAnswer> {
-    this.require(sessionId);
+  async sideQuestion(sessionId: string, question: string, options?: SideQuestionOptions): Promise<SideAnswer> {
+    const session = this.require(sessionId);
     const text = String(question ?? "").trim();
     if (!text) throw new Error("Ask a question first");
+    if (options?.fast) return { id: null, answer: await this.fastSideChat(sessionId).ask(`${chatActivity(session)}\n\n${text}`) };
     const clears = this.sideClears.get(sessionId);
     const reply = SideReply.parse(await this.rpc.request("_session/btw", { sessionId, question: text }, 300000));
     const answer = reply.response?.trim();
     if (!answer) throw new Error("Claude gave no answer. Ask again.");
     const entry = { id: randomUUID(), question: text, answer, askedAt: new Date().toISOString() };
     // The chat can be deleted, or its side history cleared, while Claude answers.
-    if (this.sessionMap.has(sessionId) && this.sideClears.get(sessionId) === clears) this.options.saveSideAnswer?.(sessionId, entry);
+    if (options?.keep !== false && this.sessionMap.has(sessionId) && this.sideClears.get(sessionId) === clears) this.options.saveSideAnswer?.(sessionId, entry);
     return { id: entry.id, answer };
   }
 
   sideHistory(sessionId: string) {
     return this.sessionMap.has(sessionId) ? (this.options.readSideHistory?.(sessionId) ?? []) : [];
+  }
+
+  warmSideQuestion(sessionId: string) {
+    if (this.sessionMap.has(sessionId)) this.fastSideChat(sessionId).warm();
+  }
+
+  private fastSideChat(sessionId: string) {
+    return this.sideChats.take(sessionId, () => {
+      const settings = this.settings();
+      return openClaudeSideChat({ executable: settings.executable || "claude", env: this.environment(settings), model: FAST_MODEL, instructions: FAST_SIDE_RULES });
+    });
   }
 
   clearSideHistory(sessionId: string) {
@@ -753,13 +774,13 @@ export class ClaudeProvider extends AdapterClient implements Provider {
   // after its last step within the same turn. The uuid names the message in Claude's command_lifecycle frames.
   // When the turn has just ended, the adapter says so instead of starting a turn this app would not
   // see end, and the message goes as an ordinary prompt.
-  async steer(sessionId: string, text: string, { at = "now", attachments }: SteerOptions = {}) {
+  async steer(sessionId: string, text: string, { at = "now", attachments, note }: SteerOptions = {}) {
     this.require(sessionId);
     const composed = composePrompt(text, attachments);
     const uuid = randomUUID();
     // The bubble comes first: Claude can report it read before the steer's answer is handled.
     this.apply(sessionId, { type: "user", text: composed.text, attachments: composed.attachments, deliveryId: uuid });
-    return this.deliverSteer(uuid, { sessionId, text, attachments, blocks: composed.blocks }, at);
+    return this.deliverSteer(uuid, { sessionId, text, attachments, note, blocks: withVoiceNoteBlocks(note, composed.blocks) }, at);
   }
 
   // Sends a waiting message again as a steer at "now", which interrupts the current step for it. The
@@ -817,7 +838,7 @@ export class ClaudeProvider extends AdapterClient implements Provider {
     }
     if (isRecord(result) && result.outcome === "promptRequired") {
       this.dropSteer(uuid);
-      return this.followUp(steer.sessionId, steer.text, steer.attachments);
+      return this.followUp(steer.sessionId, steer.text, steer.attachments, { note: steer.note });
     }
     return result;
   }

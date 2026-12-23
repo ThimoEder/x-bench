@@ -1,4 +1,4 @@
-// The two AudioWorklet globals ui/chat/composer/voice-worklet.js uses. Only tsconfig.worklet.json
+// The two AudioWorklet globals the worklets use. Only tsconfig.worklet.json
 // includes this file, so the page never sees them.
 declare class AudioWorkletProcessor {
   readonly port: MessagePort;

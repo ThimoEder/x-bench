@@ -10,6 +10,7 @@
 //   GIVEUP      asks the same form, withdraws it with $/cancel_request, then ends the turn
 //   GROKASK     asks with Grok's _x.ai/ask_user_question (request id "ask-1"), then says what came back
 //   HANG        runs until session/cancel, then ends the turn as cancelled
+//   STREAM      streams one streamUpdate every 20 ms until session/cancel, like a long Claude reply
 //   SILENT      like HANG, but sends nothing at all before the cancel
 //   (new) a cwd containing FAILNEW makes session/new fail
 //   CRASH       stops the agent (the stdio fake exits, the socket fake closes)
@@ -70,6 +71,16 @@ export const GROK_DIALECT: FakeDialect = { modes: ["agent", "acceptEdits", "plan
 export const CLAUDE_DIALECT: FakeDialect = { modes: ["default", "acceptEdits", "plan", "auto", "bypassPermissions"], effortId: "effort", fast: true };
 export const CHATGPT_DIALECT: FakeDialect = { modes: ["agent", "read-only", "workspace-write", "agent-full-access"], effortId: "reasoning_effort", codex: true };
 
+const WORDS = "The parser reads each **token** once and keeps the `offset` of the last line it saw, so a retry starts where the stream stopped. ".split(" ");
+
+// Step i of a STREAM reply: a few words of Markdown, a paragraph break, a code block or a tool call.
+export function streamUpdate(i: number): Record<string, unknown> {
+  if (i % 60 === 59) return { sessionUpdate: "tool_call", toolCallId: `stream-${i}`, title: `Read src/part-${i}.ts`, kind: "read", status: "completed" };
+  if (i % 120 === 30) return { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "\n\n```ts\nconst offset = lines.length - 1;\nreturn read(offset);\n```\n\n" } };
+  const words = [0, 1, 2].map((k) => WORDS[(i * 3 + k) % WORDS.length]).join(" ");
+  return { sessionUpdate: "agent_message_chunk", content: { type: "text", text: i % 15 === 14 ? `${words}\n\n` : `${words} ` } };
+}
+
 export function emptyStore(): FakeStore {
   return { sessions: {}, modeCalls: [], configCalls: [], metas: [], next: 1 };
 }
@@ -87,6 +98,7 @@ interface Message {
 export function createFakeAgent(dialect: FakeDialect, store: FakeStore, { send, crash }: { send: Send; crash: () => void }) {
   let waiting: { promptId: Message["id"]; sessionId: string } | null = null;
   let hanging: { promptId: Message["id"]; sessionId: string } | null = null;
+  const streams = new Map<string, { promptId: Message["id"]; timer: ReturnType<typeof setInterval> }>();
   let asking: { promptId: Message["id"]; sessionId: string } | null = null;
   let pair: { promptId: Message["id"]; sessionId: string; open: string[] } | null = null;
   // Claude steers of priority next, by uuid, until the running turn takes them in.
@@ -294,6 +306,12 @@ export function createFakeAgent(dialect: FakeDialect, store: FakeStore, { send, 
         }
         for (const steer of waitingSteers.filter((item) => item.sessionId === sessionId)) commandFrame(sessionId, steer.uuid, "started");
         waitingSteers = waitingSteers.filter((item) => item.sessionId !== sessionId);
+        const stream = streams.get(sessionId);
+        if (stream) {
+          clearInterval(stream.timer);
+          streams.delete(sessionId);
+          reply(stream.promptId, { stopReason: "cancelled" });
+        }
         if (hanging && hanging.sessionId === sessionId) {
           reply(hanging.promptId, { stopReason: "cancelled" });
           hanging = null;
@@ -611,6 +629,12 @@ export function createFakeAgent(dialect: FakeDialect, store: FakeStore, { send, 
           asking = { promptId: message.id, sessionId };
           ask(sessionId);
           send({ jsonrpc: "2.0", method: "$/cancel_request", params: { requestId: "ask-1" } });
+          return;
+        }
+        if (text.includes("STREAM")) {
+          // Past the history, so a tool call never takes the id of an earlier one.
+          let step = store.sessions[sessionId]?.history.length ?? 0;
+          streams.set(sessionId, { promptId: message.id, timer: setInterval(() => update(sessionId, streamUpdate(step++)), 20) });
           return;
         }
         if (text.includes("HANG")) {

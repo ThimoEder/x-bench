@@ -432,7 +432,14 @@ function labelSession(row: SessionIndexRow, place: Place): SidebarSession {
 
 function placementFor(rows: readonly SessionIndexRow[], locate: ProjectLocator | null): Place {
   const sources = sourceLinks(rows);
-  return (cwd) => placeFolder(cwd, sources, locate);
+  const placed = new Map<string, Placement>();
+  return (cwd) => {
+    const known = placed.get(cwd);
+    if (known) return known;
+    const found = placeFolder(cwd, sources, locate);
+    placed.set(cwd, found);
+    return found;
+  };
 }
 
 interface SourceLinks {

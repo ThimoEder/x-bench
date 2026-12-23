@@ -17,6 +17,7 @@ interface Draft {
   picks: DraftPicks | undefined;
   // A new chat on the Chat tab: it runs in the chat folder, whichever model is picked.
   chat?: boolean;
+  folderId?: string | undefined;
   worktree?: WorktreePlan;
   // The number of the send under way. Edits keep it, and any other draft or chat on screen lacks it.
   sent?: number;
@@ -24,6 +25,11 @@ interface Draft {
 
 // A chat draft needs no folder. The host puts every chat in ~/.x-bench/chat.
 const CHAT_FOLDER = "chat";
+
+export interface DraftLanding {
+  name: string;
+  onClear: () => void;
+}
 
 interface DraftOptions {
   snapshot: PageSnapshot;
@@ -38,6 +44,13 @@ interface DraftOptions {
 }
 
 // The composer focus and the restored text it holds apply to open chats too.
+function firstPrompt(sessionId: string, { text, files, voice }: Pick<DraftCommit, "text" | "files" | "voice">) {
+  const body: { sessionId: string; text: string; attachments?: WireAttachment[]; voice?: boolean } = { sessionId, text: text || "" };
+  if (files?.length) body.attachments = wireAttachments(files);
+  if (voice) body.voice = true;
+  return body;
+}
+
 export function useDraftSession({ snapshot, call, memory, ready, landable, setFocusId, leave, cancelOpening }: DraftOptions) {
   const [draft, setDraft] = useState<Draft | null>(null);
   // The draft on screen, and the number of the send under way. A send whose draft the user left opens its session in the background.
@@ -102,7 +115,7 @@ export function useDraftSession({ snapshot, call, memory, ready, landable, setFo
     focusComposer("draft");
   }
 
-  function openDraft(folder?: string) {
+  function openDraft(folder?: string, folderId?: string) {
     freshDesk();
     setDraft((current) => {
       const shown = current ?? shownDraft;
@@ -110,6 +123,7 @@ export function useDraftSession({ snapshot, call, memory, ready, landable, setFo
       return {
         cwd: typeof folder === "string" ? folder : draftFolder(snapshot.projects),
         picks: shown?.picks,
+        ...(folderId ? { folderId } : {}),
       };
     });
   }
@@ -152,7 +166,7 @@ export function useDraftSession({ snapshot, call, memory, ready, landable, setFo
     if (choice) call("/api/warm", { provider: choice.provider }).catch(() => {});
   }
 
-  async function commitDraft({ text, files, modeId }: DraftCommit) {
+  async function commitDraft({ text, files, modeId, voice }: DraftCommit) {
     let folder = shownDraft?.cwd;
     const choice = draftChoice(catalog, memory.remembered(shownDraft?.picks));
     if (!shownDraft || !folder) throw new Error("Choose a folder");
@@ -187,7 +201,8 @@ export function useDraftSession({ snapshot, call, memory, ready, landable, setFo
         ...(modeId ? { mode: modeId } : {}),
       };
       const background = left() ? { background: true } : {};
-      const data = deskReply(await call("/api/session", { ...(shownDraft?.chat ? { chat: true } : { cwd: folder }), ...picked, ...background }));
+      const where = shownDraft.chat ? { chat: true } : { cwd: folder, ...(shownDraft.folderId ? { folderId: shownDraft.folderId } : {}) };
+      const data = deskReply(await call("/api/session", { ...where, ...picked, ...background }));
       const sessionId = data.sessionId;
       if (!sessionId) throw new Error("Couldn't start the chat");
       if (planned) memory.rememberWorktree(planned.worktree.on || Boolean(planned.worktree.made));
@@ -206,9 +221,7 @@ export function useDraftSession({ snapshot, call, memory, ready, landable, setFo
         if (!left()) setDraft(null);
       }
       try {
-        const body: { sessionId: string; text: string; attachments?: WireAttachment[] } = { sessionId, text: text || "" };
-        if (files?.length) body.attachments = wireAttachments(files);
-        if (sending) await call("/api/prompt", body);
+        if (sending) await call("/api/prompt", firstPrompt(sessionId, { text, files, voice }));
       } catch {
         setFirstMessage(null);
         setSeed({ id: sessionId, text: text || "", files: files || [] });
@@ -221,6 +234,12 @@ export function useDraftSession({ snapshot, call, memory, ready, landable, setFo
       sendingDraft.current = null;
       setBusy(false);
     }
+  }
+
+  function landingFolder(shown: Draft | null): DraftLanding | undefined {
+    const folder = shown?.folderId ? snapshot.projects?.flatMap((project) => project.folders ?? []).find((item) => item.id === shown.folderId) : undefined;
+    if (!folder) return undefined;
+    return { name: folder.name, onClear: () => setDraft((current) => (current ? { ...current, folderId: undefined } : current)) };
   }
 
   const picks = shownDraft ? memory.remembered(shownDraft.picks) : undefined;
@@ -256,6 +275,7 @@ export function useDraftSession({ snapshot, call, memory, ready, landable, setFo
       }),
     worktree: shownDraft ? draftWorktree(shownDraft) : undefined,
     onWorktree: planDraftWorktree,
+    landing: landingFolder(shownDraft),
     welcome: startedOnDraft.current === true,
   };
 

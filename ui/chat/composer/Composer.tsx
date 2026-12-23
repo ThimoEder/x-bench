@@ -1,6 +1,6 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { useCloseOutside } from "../../useCloseOutside.ts";
-import type { ClipboardEvent as ReactClipboardEvent, DragEvent as ReactDragEvent, FormEvent } from "react";
+import type { ClipboardEvent as ReactClipboardEvent, DragEvent as ReactDragEvent, FormEvent, RefObject } from "react";
 import type { SteerTiming } from "../../../bridge/provider.ts";
 import type { PresentedOption } from "../../../server/present.ts";
 import type { ComposerCatalog, ProviderView } from "../../../server/snapshot.ts";
@@ -27,12 +27,14 @@ import type { SessionCall, TranscriptSession } from "../Transcript.tsx";
 import { FOLLOW_UP_NAMES, followUpChoices, useFollowUp, type FollowUp } from "../useFollowUp.ts";
 import { leaveRef } from "../../leaveRef.ts";
 import { useMediaMatch } from "../../useMediaMatch.ts";
+import type { CallSend, CallStatus } from "../../voice/VoiceMode.tsx";
 
 // What the composer hands App when a draft becomes a session.
 export interface DraftCommit {
   text: string;
   files: Attachment[];
   modeId?: string;
+  voice?: boolean;
 }
 
 // A composer draft App restores into a session that just opened.
@@ -73,6 +75,8 @@ export interface ComposerProps {
   onSeedApplied?: () => void;
   focusComposerId?: string | null;
   focusTick?: number;
+  voiceMode?: { on: boolean; toggle: () => void; call: CallStatus | null };
+  voiceSend?: RefObject<CallSend | null>;
 }
 
 const FOLLOW_UP_PLACEHOLDERS: Record<FollowUp, string> = {
@@ -114,7 +118,7 @@ function fitHeight(el: HTMLTextAreaElement): void {
 
 // The message box and everything on it: attachments, @ mentions, the slash menu, dictation, ghost text,
 // the model, effort and approval menus, queue, next step or steer, stop and send.
-export function Composer({ session, provider = null, plain, hotkey, act, onCommit, onConfig, onWarm, catalog = null, onSwitch, onOpenBtw, onSent, onRoutine, seed, onSeedApplied, focusComposerId, focusTick = 0 }: ComposerProps) {
+export const Composer = memo(function Composer({ session, provider = null, plain, hotkey, act, onCommit, onConfig, onWarm, catalog = null, onSwitch, onOpenBtw, onSent, onRoutine, seed, onSeedApplied, focusComposerId, focusTick = 0, voiceMode, voiceSend }: ComposerProps) {
   const box = useRef<HTMLTextAreaElement | null>(null);
   const { draft, attachments, cursor, setCursor, draftRef, filesRef, remember, setDraft, replaceAttachments } = useDraft(session.id);
   const [sending, setSending] = useState(false);
@@ -330,12 +334,13 @@ export function Composer({ session, provider = null, plain, hotkey, act, onCommi
   }
 
   // A message sent during a turn goes by the follow-up choice. The host queues one the provider cannot steer.
-  function post(text: string, files: Attachment[]) {
-    const body: { text: string; attachments?: WireAttachment[]; at?: SteerTiming } = { text };
+  function post(text: string, files: Attachment[], follow: FollowUp = followUp, voice = false) {
+    const body: { text: string; attachments?: WireAttachment[]; at?: SteerTiming; voice?: boolean } = { text };
+    if (voice) body.voice = true;
     if (files.length) body.attachments = wireAttachments(files);
     onSent?.();
-    if (!running || followUp === "queue") return act("/api/prompt", body);
-    body.at = followUp === "next" ? "next" : "now";
+    if (!running || follow === "queue") return act("/api/prompt", body);
+    body.at = follow === "next" ? "next" : "now";
     return act("/api/steer", body);
   }
 
@@ -366,6 +371,17 @@ export function Composer({ session, provider = null, plain, hotkey, act, onCommi
       setSending(false);
     }
   }
+
+  async function sendFromCall(text: string, when: "now" | "later") {
+    try {
+      if (!drafting) await post(text, [], when === "later" ? "queue" : "steer", true);
+      else await onCommit?.({ text, files: [], voice: true });
+    } catch (error) {
+      setDraft(draftRef.current ? `${draftRef.current}\n${text}` : text);
+      throw error;
+    }
+  }
+  if (voiceSend) voiceSend.current = sendFromCall;
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -540,7 +556,9 @@ export function Composer({ session, provider = null, plain, hotkey, act, onCommi
           placeholder={
             offNote
               ? offNote
-              : ghost
+              : voiceMode?.call
+                ? voiceMode.call.label
+                : ghost
                 ? ghost
                 : voicePhase === "recording"
                   ? ""
@@ -681,7 +699,39 @@ export function Composer({ session, provider = null, plain, hotkey, act, onCommi
             </span>
           </div>
           <div className="composer-actions">
-            {voiceEnabled ? (
+            {voiceMode ? (
+              <button
+                type="button"
+                className={voiceMode.on ? "voice-mode-toggle is-on" : "voice-mode-toggle"}
+                data-testid="voice-mode"
+                aria-pressed={voiceMode.on}
+                aria-label={voiceMode.on ? "End call" : "Voice call"}
+                title={voiceMode.on ? "End the voice call" : "Voice call: talk, and the assistant passes work on to the agent"}
+                onClick={voiceMode.toggle}
+              >
+                <span className="voice-mode-bars" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                  <span />
+                  <span />
+                </span>
+                {voiceMode.on ? <span className="voice-mode-end">End call</span> : null}
+              </button>
+            ) : null}
+            {voiceMode?.call ? (
+              <button
+                type="button"
+                className={voiceMode.call.muted ? "icon voice call-muted" : "icon voice"}
+                data-testid="call-mute"
+                aria-pressed={voiceMode.call.muted}
+                aria-label={voiceMode.call.muted ? "Unmute" : "Mute"}
+                title={voiceMode.call.muted ? "Unmute the call" : "Mute the call"}
+                onClick={voiceMode.call.toggleMute}
+              >
+                <MicIcon />
+              </button>
+            ) : voiceEnabled ? (
               <button
                 type="button"
                 className={["icon", "voice", voicePhase === "recording" ? "recording" : "", voicePhase === "arming" ? "arming" : "", modelComing && voicePhase === "idle" ? "downloading" : ""].filter(Boolean).join(" ")}
@@ -744,7 +794,7 @@ export function Composer({ session, provider = null, plain, hotkey, act, onCommi
       </form>
     </div>
   );
-}
+});
 
 function FollowMenu({ value, choices, open, onToggle, onClose, onChange }: MenuProps<FollowUp> & { value: FollowUp; choices: FollowUp[] }) {
   const root = useRef<HTMLDivElement | null>(null);

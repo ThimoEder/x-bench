@@ -52,7 +52,7 @@ function ticket(id: number, title: string, status: string | null, { labels = [],
 }
 
 // Runs before the host starts: the fake agent reads its store once, as it starts.
-export async function seedHome(home: string): Promise<{ stop(): Promise<void> }> {
+export async function seedHome(home: string, longChat = false): Promise<{ stop(): Promise<void> }> {
   const project = path.join(home, SEED.project);
   const chatHome = path.join(home, ".x-bench", "chat");
   for (const folder of [project, chatHome, path.join(home, ".x-bench", "dev")]) mkdirSync(folder, { recursive: true });
@@ -60,7 +60,7 @@ export async function seedHome(home: string): Promise<{ stop(): Promise<void> }>
 
   const chats = [
     { title: SEED.chats.tools, cwd: project, at: "2026-01-15T09:40:00.000Z", prompts: ["Show me your TOOLS on the shopping list."] },
-    { title: SEED.chats.text, cwd: project, at: "2026-01-14T16:20:00.000Z", prompts: ["ping", "And once more: ping"] },
+    { title: SEED.chats.text, cwd: project, at: "2026-01-14T16:20:00.000Z", prompts: longChat ? Array.from({ length: 125 }, (_, i) => `Round ${i} ping`) : ["ping", "And once more: ping"] },
     { title: SEED.chats.chat, cwd: chatHome, at: "2026-01-13T08:05:00.000Z", prompts: ["ping"] },
   ];
   const store = emptyStore();

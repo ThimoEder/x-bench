@@ -1,10 +1,5 @@
-// Every streamed chunk resends the changed snapshot fields whole, parsed fresh, so every object in them is
-// new even where nothing changed. shareEqual gives back next with each part that equals the same part
-// of previous replaced by previous's own, so an unchanged session, transcript item or sidebar row keeps
-// its identity and memoised components skip it. Arrays match by index, which fits a transcript that
-// grows at the end. Only JSON values are compared, as the snapshot is parsed JSON.
+// Match by id so prepending older messages preserves the identity of rows already on screen.
 export function shareEqual<T>(previous: unknown, next: T): T {
-  // share answers next itself, or a part of previous that equals it.
   return share(previous, next) as T;
 }
 
@@ -13,8 +8,14 @@ function share(previous: unknown, next: unknown): unknown {
   if (Array.isArray(next)) {
     if (!Array.isArray(previous)) return next;
     let same = previous.length === next.length;
+    let byId: Map<unknown, unknown> | undefined;
     const kept = next.map((value: unknown, index) => {
-      const part = share(previous[index], value);
+      let match = previous[index];
+      if (isRecord(value) && typeof value.id === "string" && !(isRecord(match) && match.id === value.id)) {
+        byId ??= new Map(previous.map((entry: unknown) => [isRecord(entry) ? entry.id : undefined, entry]));
+        match = byId.get(value.id) ?? match;
+      }
+      const part = share(match, value);
       if (part !== previous[index]) same = false;
       return part;
     });

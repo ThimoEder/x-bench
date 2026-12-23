@@ -1,5 +1,8 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { REMOTE_OFF, type Snapshot, type Surface } from "../server/snapshot.ts";
+import type { PresentedItem } from "../server/present.ts";
+import type { Desk } from "./deskContext.ts";
+import { applyOpenChanges, keepOlder, withOlder } from "./chat/openChanges.ts";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { REMOTE_OFF, type OpenChange, type Snapshot, type Surface } from "../server/snapshot.ts";
 import { noteSnapshot } from "./board/boardCache.ts";
 import { remotePage, withToken } from "./launchToken.ts";
 import { ONBOARDED_KEY } from "./onboarding/Onboarding.tsx";
@@ -38,7 +41,7 @@ const empty: PageSnapshot = {
 };
 
 // The host is the only sender on /api/events: a whole snapshot first, then only the fields that changed.
-function isSnapshot(value: unknown): value is Snapshot {
+function isSnapshot(value: unknown): value is Snapshot & { openChanges?: OpenChange[] } {
   return typeof value === "object" && value !== null;
 }
 
@@ -50,8 +53,34 @@ function rememberOnboarded() {
   }
 }
 
-export function useSnapshot(call: (path: string, body?: unknown) => Promise<unknown>) {
+export function useSnapshot(call: Desk["call"]) {
   const [snapshot, setSnapshot] = useState<PageSnapshot>(empty);
+  const page = useRef(empty);
+  const pending = useRef(new Map<string, Map<string, PresentedItem>>());
+
+  const loadOlder = useCallback(async (id: string) => {
+    const before = page.current.open.find((session) => session.id === id)?.earlier;
+    if (!before || pending.current.has(id)) return;
+    const edits = new Map<string, PresentedItem>();
+    pending.current.set(id, edits);
+    try {
+      const result = await call(`/api/transcript?sessionId=${encodeURIComponent(id)}&before=${before}`, undefined, "GET", { silent: true });
+      if (pending.current.get(id) !== edits || !result || typeof result !== "object") return;
+      if (!("from" in result && typeof result.from === "number" && "items" in result && Array.isArray(result.items))) return;
+      const held = page.current.open.find((session) => session.id === id);
+      if (!held || held.earlier !== before) return;
+      const older = withOlder(held, result.from, result.items.map((item: PresentedItem) => edits.get(item.id) ?? item));
+      if (older === held) return;
+      const next = { ...page.current, open: page.current.open.map((session) => session === held ? older : session) };
+      page.current = next;
+      setSnapshot(next);
+    } catch {
+      // A later scroll can retry a failed page.
+    } finally {
+      if (pending.current.get(id) === edits) pending.current.delete(id);
+    }
+  }, [call]);
+
   const [ready, setReady] = useState(false);
   const [live, setLive] = useState(true);
   const [onboarded, setOnboarded] = useState(() => remotePage() || storedFlag(ONBOARDED_KEY, false));
@@ -72,17 +101,32 @@ export function useSnapshot(call: (path: string, body?: unknown) => Promise<unkn
     let firstSnapshot = true;
     let wait = 3000;
     let hiddenAt = 0;
-    let current: PageSnapshot = empty;
     function open() {
       window.clearTimeout(retry);
       source?.close();
-      const next = new EventSource(withToken("/api/events?changes=1"));
+      const next = new EventSource(withToken("/api/events?changes=2"));
       source = next;
       next.onmessage = (event) => {
+        if (source !== next) return;
         const data: unknown = JSON.parse(event.data);
         if (!isSnapshot(data)) return;
-        // The first event after connecting is the whole snapshot. The rest carry only the fields that changed.
-        current = { ...current, ...data };
+        const { openChanges, ...fields } = data;
+        const current = { ...page.current, ...fields };
+        if (fields.open) {
+          pending.current.clear();
+          current.open = keepOlder(page.current.open, fields.open);
+        }
+        if (openChanges) {
+          current.open = applyOpenChanges(current.open, openChanges);
+          // A page in flight can predate an edit or belong to a chat that has since closed.
+          for (const [id, edits] of pending.current) {
+            const change = openChanges.find((entry) => entry.id === id);
+            const before = page.current.open.find((session) => session.id === id)?.earlier ?? 0;
+            if (!change || change.earlier !== undefined || (change.from !== undefined && change.from <= before)) pending.current.delete(id);
+            else for (const item of change.edited ?? []) edits.set(item.id, item);
+          }
+        }
+        page.current = shareEqual(page.current, current);
         // Onboarding is for a first launch only: a host that already has chats marks it done for good.
         if (firstSnapshot && (current.chats.length || current.projects.some((project) => project.sessions.length))) {
           rememberOnboarded();
@@ -91,9 +135,7 @@ export function useSnapshot(call: (path: string, body?: unknown) => Promise<unkn
         firstSnapshot = false;
         const surface = current.surface;
         setSurfaceGoal((goal) => (goal === surface ? null : goal));
-        // Unchanged parts keep their identity, so a chunk re-renders only what it changed.
-        const whole = current;
-        setSnapshot((previous) => shareEqual(previous, whole));
+        setSnapshot(page.current);
         setReady(true);
         setLive(true);
         wait = 3000;
@@ -179,5 +221,5 @@ export function useSnapshot(call: (path: string, body?: unknown) => Promise<unkn
 
   const switching = surfaceGoal !== null && surfaceGoal !== snapshot.surface;
   const chatting = (switching ? surfaceGoal : snapshot.surface) === "chat";
-  return { snapshot, ready, live, onboarded, markOnboarded, switching, chatting, requestSurface };
+  return { snapshot, loadOlder, ready, live, onboarded, markOnboarded, switching, chatting, requestSurface };
 }

@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { commandOutput, commandVersion } from "../command.ts";
-import { AcpClient, type AcpOptions } from "../acp.ts";
+import { AcpClient, withVoiceNote, type AcpOptions } from "../acp.ts";
 import type { RpcId, RpcNotification, RpcRequest, Transport } from "../rpc.ts";
 import { cleanSuggestion, emptySession, type PendingElicitation, type SessionState, type UserItem } from "../reducer.ts";
 import type { ConfigOption, Image, Translated } from "../protocol.ts";
@@ -23,6 +23,7 @@ import type {
   SessionToolGrant,
   SideAnswer,
   SideEntry,
+  SteerOptions,
 } from "../provider.ts";
 import { AgentProcess, openWebSocket } from "./runtime.ts";
 import { ExitPlanParams, SettingsParams, SuggestResult, grokEventFromNotification, rpcBody } from "./protocol.ts";
@@ -95,7 +96,6 @@ export class GrokProvider extends AcpClient implements Provider {
     deliverNext: false,
     steerAttachments: false,
   };
-  readonly startsWithPage = true;
   readonly modes = GROK_MODES;
   readonly defaultMode: Mode = "full";
   declare options: GrokOptions;
@@ -309,9 +309,9 @@ export class GrokProvider extends AcpClient implements Provider {
     return grokQuestionReply(asked.questions, pending.fields, action, content);
   }
 
-  async steer(sessionId: string, text: string) {
+  async steer(sessionId: string, text: string, { note }: SteerOptions = {}) {
     this.require(sessionId);
-    return rpcBody(await this.rpc.request("_x.ai/interject", { sessionId, text }));
+    return rpcBody(await this.rpc.request("_x.ai/interject", { sessionId, text: withVoiceNote(note, text) }));
   }
 
   // A side question. Grok answers from the session and does not append the exchange.

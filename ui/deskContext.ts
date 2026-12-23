@@ -4,6 +4,7 @@ import type { CallOptions } from "./launchToken.ts";
 
 export interface Desk {
   call: (path: string, body?: unknown, method?: string, options?: CallOptions) => Promise<unknown>;
+  loadOlder?: (sessionId: string) => void;
   notices: ServiceNotice[];
   dismissNotice: (id: string) => void;
   tickets: TicketLinks;

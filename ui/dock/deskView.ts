@@ -1,7 +1,6 @@
 import type { OpenSession } from "../../server/snapshot.ts";
 
-// An open chat, or one the page shows while the host loads it.
-export type ShownSession = OpenSession & { loading?: true; archived?: true };
+export type ShownSession = OpenSession & { archived?: true };
 
 // The draft closes as soon as the new session exists. The event stream can
 // still be showing the previous desk for a moment, so keep the new session
@@ -59,15 +58,17 @@ export interface Opening<T> {
   place: "replace" | "beside" | { replaceId: string };
 }
 
-// The slot a chat dropped on a pane takes. A pane still loading has no slot on the host's desk yet, so the
-// dropped chat takes the slot that pane was going to take.
-export function slotOf<T extends { id: string }>(paneId: string, opening: Opening<T> | null): Opening<T>["place"] {
-  return opening?.session.id === paneId ? opening.place : { replaceId: paneId };
+// The slot a chat dropped on a pane takes. Until the host's desk lists a pane being opened, the dropped chat
+// takes the slot that pane was going to take.
+export function slotOf<T extends { id: string }>(paneId: string, opening: Opening<T> | null, open: readonly { id: string }[]): Opening<T>["place"] {
+  return opening?.session.id === paneId && !open.some((session) => session.id === paneId) ? opening.place : { replaceId: paneId };
 }
 
 // The desk with the chat being opened in its slot, until the host's desk lists it.
-export function deskWithOpening<T extends { id: string }>(openSessions: T[], opening: Opening<T> | null): T[] {
-  if (!opening || openSessions.some((session) => session.id === opening.session.id)) return openSessions;
+export function deskWithOpening<T extends { id: string; loading?: boolean; transcript?: readonly unknown[] }>(openSessions: T[], opening: Opening<T> | null): T[] {
+  if (!opening) return openSessions;
+  const listed = openSessions.find((session) => session.id === opening.session.id);
+  if (listed) return listed.loading && opening.session.transcript?.length ? openSessions.map((session) => (session === listed ? opening.session : session)) : openSessions;
   const { place, session } = opening;
   if (place === "beside") return [...openSessions, session];
   if (place !== "replace" && openSessions.some((item) => item.id === place.replaceId)) {

@@ -1,4 +1,4 @@
-import type { DragEvent as ReactDragEvent } from "react";
+import { useMemo, type DragEvent as ReactDragEvent } from "react";
 import type { TaskStart } from "../../server/board/taskStart.ts";
 import type { TaskSuggestion } from "../../server/snapshot.ts";
 import { boardFolder, projectFolder } from "../board/suggestedTask.ts";
@@ -10,6 +10,7 @@ import { ServiceNotices } from "../ServiceNotices.tsx";
 import { TerminalPanel } from "../terminal/TerminalPanel.tsx";
 import { openTerminalLink, type TerminalPlace } from "../terminal/terminalPlace.ts";
 import type { Layout } from "../useLayout.ts";
+import { useStableCallback } from "../useStableCallback.ts";
 import type { PageSnapshot } from "../useSnapshot.ts";
 import { catalogFor } from "./composer/draftConfig.ts";
 import { Transcript, type TranscriptSession } from "./Transcript.tsx";
@@ -44,7 +45,7 @@ export function DeskPanes({ snapshot, chatting, covered, draft, sessions, focusI
   const focus = sessions.find((session) => session.id === focusId);
   const below = focus && !focus.loading && !focus.folderGone && !remotePage() && !chatting && !covered && terminalShown(focus.id) && terminalPlace === "bottom" ? focus : null;
 
-  function dropSession(pane: TranscriptSession, event: ReactDragEvent<HTMLElement>) {
+  const dropSession = useStableCallback((pane: TranscriptSession, event: ReactDragEvent<HTMLElement>) => {
     const raw = event.dataTransfer.getData("application/x-grok-session");
     if (!raw) return;
     event.preventDefault();
@@ -59,10 +60,10 @@ export function DeskPanes({ snapshot, chatting, covered, draft, sessions, focusI
       openChat(item.id, item.cwd, "beside");
       return;
     }
-    openChat(item.id, item.cwd, slotOf(pane.id, opening));
-  }
+    openChat(item.id, item.cwd, slotOf(pane.id, opening, snapshot.open));
+  });
 
-  async function openFolder(paneId: string, nextCwd: string | undefined) {
+  const openFolder = useStableCallback(async (paneId: string, nextCwd: string | undefined) => {
     leave();
     const existing = snapshot.open.find((session) => session.cwd === nextCwd);
     if (existing) {
@@ -76,16 +77,19 @@ export function DeskPanes({ snapshot, chatting, covered, draft, sessions, focusI
     ));
     const opened = (data.open || []).find((session) => session.cwd === nextCwd) || data.open?.at?.(-1);
     if (opened?.id) setFocusId(opened.id);
-  }
+  });
 
-  async function startSuggestedTask(session: TranscriptSession, suggestion: TaskSuggestion, where: TaskStart) {
+  const startSuggestedTask = useStableCallback(async (session: TranscriptSession, suggestion: TaskSuggestion, where: TaskStart) => {
     const cwd = where === "folder" ? session.cwd : projectFolder(session, snapshot.projects, snapshot.routines.list);
     await call("/api/suggestions/start", { sessionId: session.id, id: suggestion.id, cwd, where });
-  }
+  });
+  const routine = useStableCallback(onRoutine);
+  const clearSeed = useStableCallback(draft.clearSeed);
+  const catalog = useMemo(() => catalogFor({ composer: snapshot.composer, providers: snapshot.providers }), [snapshot.composer, snapshot.providers]);
 
   function renderPane(session: TranscriptSession, { solo, canSplit, hotkey }: { solo: boolean; canSplit: boolean; hotkey: boolean }) {
     const paneProps = session === draft.session ? draft.paneProps : {
-      catalog: catalogFor({ composer: snapshot.composer, providers: snapshot.providers }),
+      catalog,
       live: snapshot.working.includes(session.id),
       onFocus: setFocusId,
       onDropSession: dropSession,
@@ -106,10 +110,10 @@ export function DeskPanes({ snapshot, chatting, covered, draft, sessions, focusI
           plain={chatting}
           hotkey={hotkey}
           seed={draft.seed}
-          onSeedApplied={draft.clearSeed}
+          onSeedApplied={clearSeed}
           focusComposerId={draft.focusComposerId}
           focusTick={draft.focusTick}
-          onRoutine={onRoutine}
+          onRoutine={routine}
         />
       </PaneBoundary>
     );

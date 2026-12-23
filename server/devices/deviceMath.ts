@@ -8,6 +8,10 @@ export interface Device {
   state: string;
 }
 
+export function closable(device: Pick<Device, "id" | "platform">): boolean {
+  return device.platform === "ios" || device.id.startsWith("emulator-");
+}
+
 export interface Size {
   width: number;
   height: number;
@@ -166,5 +170,5 @@ function isObject(value: unknown): value is object {
   return (typeof value === "object" || typeof value === "function") && value !== null;
 }
 
-const UUID = /^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/;
+export const UUID = /^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/;
 const ANDROID_ID = /^[\w.:-]{1,80}$/;

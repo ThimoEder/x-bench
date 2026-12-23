@@ -29,7 +29,7 @@ import type { TaskNotice } from "./reminders.ts";
 import { formatElapsed } from "./elapsed.ts";
 import { latestThinking, previewAsWritten, thinkingSteps } from "./thinking.ts";
 import { sessionFilePath } from "../composer/mentions.ts";
-import { GLIDE_MS, followScroll, glideStart, glideTop, transcriptMark } from "./scroll.ts";
+import { useTranscriptScroll } from "./useTranscriptScroll.ts";
 import { withToken } from "../../launchToken.ts";
 import { desktopBridge, isWebUrl, paneCall } from "../../browser/browserPane.ts";
 import { browserLabel } from "../../browser/browserLabel.ts";
@@ -39,7 +39,7 @@ import { folderName } from "../../folder/draftFolder.ts";
 import { DraftLine } from "../composer/DraftLine.tsx";
 import { useStableCallback } from "../../useStableCallback.ts";
 import { useCopy } from "../../useCopy.ts";
-import { ArrowDownIcon, CheckIcon, CloseIcon, CopyIcon } from "../../icons.tsx";
+import { ArrowDownIcon, CheckIcon, CloseIcon, CopyIcon, WaveIcon } from "../../icons.tsx";
 import { PendingWrinkle, Wrinkle } from "./Wrinkle.tsx";
 import { chatRiseOn } from "../chatRise.ts";
 import { hunkRows, shortPath } from "./diff.ts";
@@ -65,6 +65,7 @@ export interface MessageListProps {
   // Stops a background task, such as a subagent that runs in the background.
   onStopTask?: (taskId: string) => void;
   // Answers the agent's requests, which show as cards at the end of the thread.
+  onLoadOlder?: (sessionId: string) => void;
   act?: SessionCall;
   agentLabel?: string;
   footer?: ReactNode;
@@ -80,102 +81,8 @@ const RISE: Keyframe[] = [{ opacity: 0, translate: "0 14px", filter: "blur(4px)"
 
 // The scrolling transcript. It follows the end while the reader is at the bottom. Scrolled up, it stays
 // put and offers a button back to the end, which says so when something new arrived below.
-export function MessageList({ session, plain, drafting, welcome = false, followTick = 0, onOpenFile, onOpenBoard, onSendNow, onRemoveSteer, providerLabel = (provider) => provider, onCancelSwitch, onStopTask, act, agentLabel, footer }: MessageListProps) {
-  const scroller = useRef<HTMLDivElement | null>(null);
-  const stick = useRef(true);
-  const pinning = useRef(false);
-  const lastTop = useRef(0);
-  const glide = useRef(0);
-  const mark = transcriptMark(session.transcript);
-  const lastMark = useRef(mark);
-  const [away, setAway] = useState(false);
-  const [fresh, setFresh] = useState(false);
-
-  function pin(el: HTMLElement, top: number) {
-    pinning.current = true;
-    el.scrollTop = top;
-    lastTop.current = el.scrollTop;
-    pinning.current = false;
-  }
-
-  function scrollToEnd() {
-    const el = scroller.current;
-    if (!el || !stick.current || glide.current) return;
-    const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
-    if (gap < 2) {
-      lastTop.current = el.scrollTop;
-      return;
-    }
-    pin(el, el.scrollHeight);
-  }
-
-  function stopGlide() {
-    if (glide.current) cancelAnimationFrame(glide.current);
-    glide.current = 0;
-  }
-
-  // smooth glides the last window to the end. The reader scrolling up during it stops it.
-  function follow(smooth = false) {
-    stick.current = true;
-    setAway(false);
-    setFresh(false);
-    stopGlide();
-    const el = scroller.current;
-    if (!el || !smooth || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      scrollToEnd();
-      return;
-    }
-    const end = () => el.scrollHeight - el.clientHeight;
-    const start = glideStart(el.scrollTop, end(), el.clientHeight);
-    pin(el, start);
-    const began = performance.now();
-    const step = (now: number) => {
-      glide.current = 0;
-      if (!stick.current) return;
-      const elapsed = now - began;
-      pin(el, glideTop(start, end(), elapsed));
-      if (elapsed < GLIDE_MS) glide.current = requestAnimationFrame(step);
-    };
-    glide.current = requestAnimationFrame(step);
-  }
-
-  useEffect(() => stopGlide, []);
-
-  useLayoutEffect(() => {
-    follow();
-    const el = scroller.current;
-    const content = el?.firstElementChild;
-    if (!el || !content || typeof ResizeObserver === "undefined") return undefined;
-    const observer = new ResizeObserver(() => {
-      if (!stick.current) return;
-      scrollToEnd();
-    });
-    observer.observe(content);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [session.id]);
-
-  useLayoutEffect(() => {
-    if (followTick) follow(true);
-  }, [followTick]);
-
-  useLayoutEffect(() => {
-    if (!stick.current) return;
-    scrollToEnd();
-  }, [session.revision, session.pendingPermission, session.pendingQuestion]);
-
-  useEffect(() => {
-    if (mark === lastMark.current) return;
-    lastMark.current = mark;
-    if (!stick.current) setFresh(true);
-  }, [mark]);
-
-  // A request the agent waits on is news too, even when the transcript did not change.
-  const waitingFor = waitingKey(session);
-  useEffect(() => {
-    if (waitingFor && !stick.current) setFresh(true);
-  }, [waitingFor]);
-
+export function MessageList({ session, plain, drafting, welcome = false, followTick = 0, onOpenFile, onOpenBoard, onSendNow, onRemoveSteer, providerLabel = (provider) => provider, onCancelSwitch, onStopTask, onLoadOlder, act, agentLabel, footer }: MessageListProps) {
+  const { scroller, follow, away, fresh, onScroll } = useTranscriptScroll(session, followTick, onLoadOlder, waitingKey(session));
   const steps = subagentSteps(session.transcript);
   const tasks = subagentTasks(session.backgroundTasks);
   const asking = askingRow(session);
@@ -212,7 +119,7 @@ export function MessageList({ session, plain, drafting, welcome = false, followT
       if (box.bottom <= view.top || box.top >= view.bottom) continue;
       item.animate(RISE, { duration: 600, easing: "cubic-bezier(0.22, 1, 0.36, 1)", delay: Math.min(shown++, 8) * 40, fill: "backwards" });
     }
-  }, [session.id, session.loading, empty, asked]);
+  }, [scroller, session.id, session.loading, empty, asked]);
 
   return (
     <div className="scroll-frame">
@@ -221,22 +128,7 @@ export function MessageList({ session, plain, drafting, welcome = false, followT
         data-testid="transcript"
         ref={scroller}
         onClick={(event) => openLinkInPane(event, session.id, plain, onOpenBoard)}
-        onScroll={() => {
-          const el = scroller.current;
-          if (!el) return;
-          const next = followScroll(
-            { stick: stick.current, lastTop: lastTop.current },
-            {
-              pinning: pinning.current,
-              scrollTop: el.scrollTop,
-              gap: el.scrollHeight - el.scrollTop - el.clientHeight,
-            },
-          );
-          stick.current = next.stick;
-          lastTop.current = next.lastTop;
-          setAway(!next.stick);
-          if (next.stick) setFresh(false);
-        }}
+        onScroll={onScroll}
       >
         <div className={empty && !session.loading ? "thread empty-thread" : "thread"}>
           {session.loading && empty ? <LoadingThread /> : null}
@@ -250,7 +142,7 @@ export function MessageList({ session, plain, drafting, welcome = false, followT
               <p className="empty">{plain ? "Ask anything." : "Ask anything about this folder."}</p>
             )
           ) : null}
-          {stretches.map((stretch, index) => {
+          {!session.earlier && stretches.map((stretch, index) => {
             const next = stretches[index + 1];
             const earlier = subagentSteps(stretch.items);
             return (
@@ -454,6 +346,23 @@ function waitingKey(session: TranscriptSession) {
 }
 
 function ReceiptLine({ receipt }: { receipt: Receipt }) {
+  if (receipt.icon === "voice" && receipt.label === "person") {
+    return (
+      <div className="message from-user" data-testid="call-line">
+        <article className="bubble user">
+          <p>{receipt.detail}</p>
+        </article>
+      </div>
+    );
+  }
+  if (receipt.icon === "voice") {
+    return (
+      <p className={`call-line is-${receipt.label}`} data-testid="call-line">
+        <WaveIcon />
+        <span>{receipt.detail}</span>
+      </p>
+    );
+  }
   return (
     <p className={receipt.icon === "check" ? "answered" : "answered denied"} data-testid="receipt">
       {receipt.icon === "check" ? <CheckIcon /> : receipt.icon === "plan" ? <PlanIcon /> : <CloseIcon />}

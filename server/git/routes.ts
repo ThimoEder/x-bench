@@ -202,11 +202,12 @@ export function reviewRoutes(host: Host): Route[] {
       body: SessionBody,
       handle: withSession(inFolder(async ({ res, sessionId, current, provider }) => {
         try {
-          const [branches, worktrees, gitTrees, status] = await Promise.all([
-            localGitBranches(current.cwd),
+          // Outside a repository this throws before any other git or worktree list runs.
+          const status = await localGitStatus(current.cwd);
+          const [branches, worktrees, gitTrees] = await Promise.all([
+            localGitBranches(current.cwd, status),
             listGrokWorktrees(current.cwd),
             gitWorktreeRows(current.cwd).catch(() => []),
-            localGitStatus(current.cwd).catch(() => null),
           ]);
           const folder = provider.setSessionCwd(sessionId, followCheckout(current.cwd, status));
           sendJson(res, 200, presentRefs(branches, mergeWorktreeLists(worktrees, gitTrees), folder || current.cwd, status));

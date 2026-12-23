@@ -28,6 +28,8 @@ export type MenuDraft = Pick<Menu, "page" | "name" | "confirm">;
 export interface SidebarList {
   call?: ApiCall;
   onOpen: (session: SidebarSession) => void;
+  onChat?: ((cwd: string, folderId?: string) => void) | undefined;
+  busy: boolean;
   attention: Set<string>;
   working: Set<string>;
   unread: Set<string>;

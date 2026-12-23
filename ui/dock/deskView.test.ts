@@ -47,6 +47,15 @@ test("a chat being opened takes its slot until the host's desk lists it", () => 
   assert.deepEqual(deskWithOpening([a], null), [a]);
 });
 
+test("a stored copy stays up while the host's copy replays", () => {
+  const stored = { id: "next", transcript: ["one", "two"] };
+  const replaying = [{ id: "a", transcript: [] }, { id: "next", loading: true as const, transcript: ["one"] }];
+  assert.deepEqual(deskWithOpening(replaying, { session: stored, place: "beside" }), [replaying[0], stored]);
+  assert.equal(deskWithOpening(replaying, { session: { id: "next", transcript: [] }, place: "beside" }), replaying);
+  const loaded = [{ id: "next", transcript: ["one", "two", "three"] }];
+  assert.equal(deskWithOpening(loaded, { session: stored, place: "replace" }), loaded);
+});
+
 test("a loading chat takes its title and provider from its sidebar row, and its transcript from a stored copy", () => {
   const row = { id: "s1", cwd: "/repo", title: "Fix the build", provider: "claude" };
   const empty = loadingSession(row);
@@ -64,8 +73,9 @@ test("a loading chat takes its title and provider from its sidebar row, and its 
 
 test("a chat dropped on a pane still loading takes the slot that pane was going to take", () => {
   const loading = { session: { id: "a" }, place: { replaceId: "y" } };
-  assert.deepEqual(slotOf("a", loading), { replaceId: "y" });
-  assert.equal(slotOf("a", { session: { id: "a" }, place: "beside" as const }), "beside");
-  assert.deepEqual(slotOf("x", loading), { replaceId: "x" });
-  assert.deepEqual(slotOf("x", null), { replaceId: "x" });
+  assert.deepEqual(slotOf("a", loading, []), { replaceId: "y" });
+  assert.equal(slotOf("a", { session: { id: "a" }, place: "beside" as const }, []), "beside");
+  assert.deepEqual(slotOf("x", loading, []), { replaceId: "x" });
+  assert.deepEqual(slotOf("x", null, []), { replaceId: "x" });
+  assert.deepEqual(slotOf("a", loading, [{ id: "a" }]), { replaceId: "a" });
 });

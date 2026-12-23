@@ -46,7 +46,9 @@ export function createAndroidDriver(options: AndroidDriverOptions = {}) {
   const scales = new Map<string, number>();
   const input = createInput(shell, controls, scaleOf, helperFor);
   const apps = createApps(run, adb, shell);
-  const { list, boot } = createListing(run, adb, emulator, shell, warm);
+  const closing = new Set<string>();
+  const closed = new Set<string>();
+  const { list, boot } = createListing(run, adb, emulator, shell, warm, closed);
 
   async function status() {
     const version = await run(adb, ["version"], { timeoutMs: 10_000 }).then(({ stdout }) => stdout.toString("utf8").trim().split("\n")[0]?.trim() ?? "", () => "");
@@ -60,8 +62,31 @@ export function createAndroidDriver(options: AndroidDriverOptions = {}) {
   // Starts a device's helper and control session in the background, since each takes seconds to start on a
   // busy emulator.
   function warm(serial: string) {
+    if (closing.has(serial)) return;
     if (helpers.path()) helpers.get(serial).catch(() => {});
     controls.get(serial).catch(() => {});
+  }
+
+  async function shutdown(device: Pick<SimDevice, "id" | "name">): Promise<void> {
+    closing.add(device.id);
+    try {
+      const { stdout } = await run(adb, ["-s", device.id, "emu", "kill"], { timeoutMs: 10_000 });
+      const refused = /^KO:?\s*(.*)/m.exec(stdout.toString("utf8"));
+      if (refused) throw new Error(`${device.name} did not close: ${refused[1]}`);
+      const deadline = Date.now() + 60_000;
+      while (Date.now() < deadline) {
+        const { stdout: rows } = await run(adb, ["devices", "-l"]);
+        if (!parseAdbDevices(rows.toString("utf8")).some((row) => row.id === device.id)) {
+          scales.delete(device.id);
+          closed.add(device.name);
+          return;
+        }
+        await sleep(500);
+      }
+      throw new Error(`${device.name} did not close in 60 seconds.`);
+    } finally {
+      closing.delete(device.id);
+    }
   }
 
   // Pixels per dp.
@@ -195,6 +220,7 @@ export function createAndroidDriver(options: AndroidDriverOptions = {}) {
     status,
     list,
     boot,
+    shutdown,
     screenshot,
     frame,
     stream,
@@ -358,7 +384,7 @@ function createInput(shell: Shell, controls: ScrcpyControls, scaleOf: (device: S
 }
 
 // The devices adb sees and the emulators that are not running, and starting one. warm runs for each running device.
-function createListing(run: RunCommand, adb: string, emulator: string, shell: Shell, warm: (serial: string) => void) {
+function createListing(run: RunCommand, adb: string, emulator: string, shell: Shell, warm: (serial: string) => void, closed: Set<string>) {
   async function list(): Promise<SimDevice[]> {
     let rows: SimDevice[] = [];
     try {
@@ -403,10 +429,12 @@ function createListing(run: RunCommand, adb: string, emulator: string, shell: Sh
     const avd = device.id.startsWith("avd:") ? device.id.slice(4) : "";
     if (!avd) throw new Error(`${device.name} is ${device.state}. Connect it over adb first.`);
     if (!existsSync(emulator)) throw new Error("The Android emulator is not installed. Install it with Android Studio.");
+    closed.delete(device.name);
     detached(emulator, ["-avd", avd, "-no-boot-anim"]);
     const deadline = Date.now() + 240_000;
     while (Date.now() < deadline) {
       await sleep(2000);
+      if (closed.has(device.name)) throw new Error(`${device.name} was closed while it was starting.`);
       const rows = await list();
       const candidates = rows.filter((row) => row.booted && row.id.startsWith("emulator-"));
       const names = await Promise.all(candidates.map((row) => avdOf(row.id)));

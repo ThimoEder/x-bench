@@ -4,14 +4,9 @@ import { downsample, encodeWav, foreignField, insertAtCursor, MAX_TAKE_MS, merge
 import { apiFetch } from "../../launchToken.ts";
 import { quietVolume, readDictationSetting, useDictationSetting } from "../../settings/dictationSettings.ts";
 import { openSpeechModel, refreshSpeechModel } from "../../voice/speechModel.ts";
+import { openMicrophone, type MicrophoneTake } from "../../voice/microphone.ts";
 
 export type VoicePhase = "idle" | "arming" | "recording" | "busy";
-
-interface MicrophoneTake {
-  sampleRate: number;
-  chunks: Float32Array[];
-  close(): void;
-}
 
 // The hook whose take holds the microphone. Panes share it and the Mac's volume, so one records at a time.
 let recorder: object | null = null;
@@ -316,49 +311,6 @@ function playReadyTone() {
   tone.start();
   tone.stop(audio.currentTime + 0.17);
   tone.onended = () => audio.close().catch(() => {});
-}
-
-async function openMicrophone(): Promise<MicrophoneTake> {
-  if (!navigator.mediaDevices?.getUserMedia) throw new Error("Microphone unavailable");
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-  const audio = new AudioContext();
-  const source = audio.createMediaStreamSource(stream);
-  const chunks: Float32Array[] = [];
-  let node: AudioWorkletNode | null = null;
-  let processor: ScriptProcessorNode | null = null;
-  const gain = audio.createGain();
-  gain.gain.value = 0;
-  try {
-    await audio.audioWorklet.addModule(new URL("./voice-worklet.js", import.meta.url));
-    node = new AudioWorkletNode(audio, "voice-capture");
-    node.port.onmessage = (event: MessageEvent<unknown>) => {
-      if (event.data instanceof Float32Array && event.data.length) chunks.push(event.data);
-    };
-    source.connect(node);
-    node.connect(gain);
-  } catch {
-    processor = audio.createScriptProcessor(4096, 1, 1);
-    processor.onaudioprocess = (event) => {
-      chunks.push(new Float32Array(event.inputBuffer.getChannelData(0)));
-    };
-    source.connect(processor);
-    processor.connect(gain);
-  }
-  if (!node && !processor) throw new Error("Microphone unavailable");
-  gain.connect(audio.destination);
-  if (audio.state === "suspended") await audio.resume();
-  return {
-    sampleRate: audio.sampleRate,
-    chunks,
-    close() {
-      node?.disconnect();
-      processor?.disconnect();
-      source.disconnect();
-      gain.disconnect();
-      for (const track of stream.getTracks()) track.stop();
-      audio.close().catch(() => {});
-    },
-  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

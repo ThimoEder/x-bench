@@ -5,11 +5,12 @@ import { ProviderSettings } from "./ProviderSettings.tsx";
 import { GeneralSettings } from "./GeneralSettings.tsx";
 import { DeviceSettings } from "./DeviceSettings.tsx";
 import { RemoteSettings } from "./RemoteSettings.tsx";
+import { VoiceSettings } from "./VoiceSettings.tsx";
 import { remotePage } from "../launchToken.ts";
 import pkg from "../../package.json" with { type: "json" };
 import type { Snapshot } from "../../server/snapshot.ts";
 
-export type SettingsTab = "general" | "providers" | "boards" | "devices" | "remote";
+export type SettingsTab = "general" | "providers" | "voice" | "boards" | "devices" | "remote";
 
 export interface SettingsProps {
   tab: SettingsTab;
@@ -27,6 +28,7 @@ export interface SettingsProps {
 const TABS: { id: SettingsTab; name: string; hint: string }[] = [
   { id: "general", name: "General", hint: "Appearance, chats and sleep" },
   { id: "providers", name: "Providers", hint: "Agents, accounts and defaults" },
+  { id: "voice", name: "Voice", hint: "Voice calls and voices" },
   { id: "boards", name: "Boards", hint: "Ticket board connections" },
   { id: "devices", name: "Devices", hint: "Simulators and emulators" },
   { id: "remote", name: "Remote", hint: "Your phone through ngrok or Wi-Fi" },
@@ -88,7 +90,7 @@ export function Settings({ tab, call, providers, navWidth, onTab, onClose, app }
       >
         <h1 className="settings-title">{current?.name}</h1>
         <div className="settings-content" id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${tab}`}>
-          {tab === "general" ? <GeneralSettings providers={providers} call={call} {...(app ? { app } : {})} /> : tab === "providers" ? <ProviderSettings call={call} /> : tab === "devices" ? <DeviceSettings call={call} /> : tab === "remote" ? <RemoteSettings call={call} /> : <BoardSetup call={call} />}
+          {tab === "general" ? <GeneralSettings providers={providers} call={call} {...(app ? { app } : {})} /> : tab === "providers" ? <ProviderSettings call={call} /> : tab === "voice" ? <VoiceSettings /> : tab === "devices" ? <DeviceSettings call={call} /> : tab === "remote" ? <RemoteSettings call={call} /> : <BoardSetup call={call} />}
         </div>
       </main>
     </div>

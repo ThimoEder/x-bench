@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { ServiceNotice } from "../server/snapshot.ts";
 import { CloseIcon } from "./icons.tsx";
 
@@ -17,7 +17,7 @@ function storedIds(key: string): string[] {
 export function useNotices(all: ServiceNotice[] | undefined) {
   const [hidden, setHidden] = useState(() => storedIds(HIDDEN_KEY));
 
-  function dismissNotice(id: string) {
+  const dismissNotice = useCallback((id: string) => {
     if (!id) return;
     setHidden((current) => {
       if (current.includes(id)) return current;
@@ -29,9 +29,10 @@ export function useNotices(all: ServiceNotice[] | undefined) {
       }
       return next;
     });
-  }
+  }, []);
 
-  return { notices: (all ?? []).filter((notice) => !hidden.includes(notice.id)), dismissNotice };
+  const notices = useMemo(() => (all ?? []).filter((notice) => !hidden.includes(notice.id)), [all, hidden]);
+  return { notices, dismissNotice };
 }
 
 export interface ServiceNoticesProps {

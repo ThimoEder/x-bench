@@ -20,6 +20,11 @@ if (location.pathname === "/licenses") {
     document.getElementById("launch")?.remove();
     createRoot(root).render(<LicensesPage licenses={licenses} />);
   });
+} else if (location.pathname === "/device") {
+  void import("./devices/DeviceWindow.tsx").then(({ DeviceWindow }) => {
+    document.getElementById("launch")?.remove();
+    createRoot(root).render(<DeviceWindow id={new URLSearchParams(location.search).get("id") ?? ""} />);
+  });
 } else {
   createRoot(root).render(<App />);
 }

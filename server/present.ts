@@ -210,7 +210,7 @@ export function presentSession(session: SessionState | null | undefined, windows
       path: match.path,
       type: match.type,
     })),
-    transcript: session.transcript.map(presentItem),
+    transcript: session.transcript.map(presentCached),
     modeId: session.modeId || "full",
     activity: presentActivity(session.activity),
     backgroundTasks: session.backgroundTasks.map((task) => ({
@@ -300,6 +300,19 @@ function planOf(rawInput: unknown): { plan?: string } {
   if (typeof rawInput !== "object" || rawInput === null || !("plan" in rawInput)) return {};
   const plan = rawInput.plan;
   return typeof plan === "string" && plan.trim() ? { plan } : {};
+}
+
+// The reducer replaces an item whenever it changes, so a kept item reuses its view. A streaming thought reads the clock.
+const presentedItems = new WeakMap<TranscriptItem, PresentedItem>();
+
+function presentCached(item: TranscriptItem): PresentedItem {
+  if (item.type === "thought" && item.streaming) return presentItem(item);
+  let view = presentedItems.get(item);
+  if (!view) {
+    view = presentItem(item);
+    presentedItems.set(item, view);
+  }
+  return view;
 }
 
 function presentItem(item: TranscriptItem): PresentedItem {

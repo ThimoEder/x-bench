@@ -43,20 +43,36 @@ export function diffBaseOf(value: unknown): DiffBase {
   return value === "main" ? "main" : "head";
 }
 
+// Reads running now, by the execFile they run on and the folder and arguments.
+const running = new WeakMap<ExecFile, Map<string, Promise<string>>>();
+
+// Every command here only reads, so callers asking at the same moment share one git process: each spawn blocks
+// the host's event loop. A read that joins one gets the state from when that one started.
 function runner(cwd: string, deps: LocalGitDeps): Run {
-  return (args) => gitExec(cwd, args, deps.execFile);
+  const exec = deps.execFile ?? nodeExecFile;
+  let shared = running.get(exec);
+  if (!shared) running.set(exec, (shared = new Map()));
+  const reads = shared;
+  return (args) => {
+    const key = `${cwd}\0${args.join("\0")}`;
+    let run = reads.get(key);
+    if (!run) {
+      run = gitExec(cwd, args, exec).finally(() => reads.delete(key));
+      reads.set(key, run);
+    }
+    return run;
+  };
+}
+
+// One git process for the three paths. Outside a repository it rejects before any other git runs.
+async function repoPaths(run: Run): Promise<{ root: string; gitDir: string; commonDir: string }> {
+  const [root = "", gitDir = "", commonDir = ""] = (await run(["rev-parse", "--show-toplevel", "--absolute-git-dir", "--path-format=absolute", "--git-common-dir"])).split("\n").map((line) => line.trim());
+  return { root, gitDir, commonDir };
 }
 
 export async function localGitStatus(cwd: string, deps: LocalGitDeps = {}): Promise<LocalGitStatus> {
   const run = runner(cwd, deps);
-  const [rootText, gitDirText, commonDirText] = await Promise.all([
-    run(["rev-parse", "--show-toplevel"]),
-    run(["rev-parse", "--absolute-git-dir"]),
-    run(["rev-parse", "--path-format=absolute", "--git-common-dir"]),
-  ]);
-  const root = rootText.trim();
-  const gitDir = gitDirText.trim();
-  const commonDir = commonDirText.trim();
+  const { root, gitDir, commonDir } = await repoPaths(run);
   const [branch, commit] = await Promise.all([
     run(["symbolic-ref", "--quiet", "--short", "HEAD"]).then((text) => text.trim(), () => ""),
     run(["rev-parse", "--verify", "--quiet", "HEAD"]).then((text) => text.trim(), () => ""),
@@ -69,7 +85,7 @@ export async function localGitStatus(cwd: string, deps: LocalGitDeps = {}): Prom
 // Every change against the base, committed since it or not, and untracked files. With paths, only those, each with its patch.
 export async function localGitDiffs(cwd: string, paths: string[] | null = null, deps: LocalGitDeps = {}, against: DiffBase = "head", whole = false): Promise<{ files: LocalDiffFile[] }> {
   const run = runner(cwd, deps);
-  const root = (await run(["rev-parse", "--show-toplevel"])).trim();
+  const { root } = await repoPaths(run);
   const inRoot = runner(root, deps);
   const base = against === "main" ? await mainBase(inRoot) : await inRoot(["rev-parse", "--verify", "--quiet", "HEAD"]).then(() => "HEAD", () => EMPTY_TREE);
   const [numstat, names, untrackedText] = await Promise.all([
@@ -136,15 +152,14 @@ export async function mainBase(run: Run): Promise<string> {
   throw new Error("No main branch to compare with");
 }
 
-export async function localGitBranches(cwd: string, deps: LocalGitDeps = {}) {
+// The branches of the repository whose root and current branch status read.
+export async function localGitBranches(cwd: string, status: Pick<LocalGitStatus, "root" | "branch">, deps: LocalGitDeps = {}) {
   const run = runner(cwd, deps);
-  const [root, branch, refText, remoteHead] = await Promise.all([
-    run(["rev-parse", "--show-toplevel"]),
-    run(["symbolic-ref", "--quiet", "--short", "HEAD"]).catch(() => ""),
+  const [refText, remoteHead] = await Promise.all([
     run(["for-each-ref", "--format=%(HEAD)%09%(refname)", "refs/heads", "refs/remotes"]),
     run(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]).catch(() => ""),
   ]);
-  return { repoRoot: root.trim(), currentBranch: branch.trim(), remoteHead: remoteHead.trim(), branches: parseGitRefs(refText) };
+  return { repoRoot: status.root, currentBranch: status.branch, remoteHead: remoteHead.trim(), branches: parseGitRefs(refText) };
 }
 
 function parseNumstat(text: string): { path: string; additions: number; deletions: number }[] {

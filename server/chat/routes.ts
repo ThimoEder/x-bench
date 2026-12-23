@@ -13,7 +13,8 @@ import { listFolderSkills } from "../chat/skills.ts";
 import { ownBtwDir } from "../chat/btw.ts";
 import { canonicalCwd, isDirectory, isSessionId } from "../chat/sessions.ts";
 import { searchFolder } from "../folder/localFiles.ts";
-import { dropSession, noteChat, notePrompt, showProject } from "../sidebar/sidebar.ts";
+import { CALL_NOTE } from "../voice/call.ts";
+import { dropSession, moveToFolder, noteChat, notePrompt, showProject } from "../sidebar/sidebar.ts";
 import { dropSessionLinks, readTickets, writeTickets } from "../board/tickets.ts";
 import { toolImage } from "./images.ts";
 import { messageOf, sendJson, statusOf } from "../http.ts";
@@ -26,7 +27,8 @@ import { Cwd, Maybe, SessionBody, RequestId, SessionId, Text } from "../bodies.t
 import { appWorktreeOf, removeChatWorktree, worktreeChanges } from "../git/worktree.ts";
 import { deskGuard } from "../routeGuard.ts";
 import { contextWindows } from "./context.ts";
-import { withHandoff } from "./handoff.ts";
+import { olderItems, tail } from "./openChanges.ts";
+import { promptSender } from "./promptSender.ts";
 import { previewSwitch, stopTurn, stopWork, switchChat, SwitchCancelled, type SwitchDeps, type SwitchRequest } from "./switchChat.ts";
 
 // A prompt carries its attached files as base64, which is a third larger than the files.
@@ -64,34 +66,7 @@ export function sessionRoutes(host: Host): Route[] {
     },
   };
 
-  // A prompt, or a follow-up while a turn runs. A switched chat's first message on the new provider carries the
-  // conversation that provider missed.
-  // Resolves once the message is on its way, before its turn ends.
-  async function sendPrompt(sessionId: string, given: unknown, attachments: unknown): Promise<void> {
-    const provider = holderOf(sessionId);
-    if (provider.getSession(sessionId)?.status !== "running") {
-      try {
-        // A chat kept open while its provider was off starts the provider again with its next message.
-        await ensureProvider(provider);
-      } catch (error) {
-        providerError(provider, error);
-        return;
-      }
-    }
-    const record = chatRecords.get(sessionId);
-    const handoff = record?.pending ?? null;
-    if (record && handoff) chatRecords.save(sessionId, { ...record, pending: null });
-    const text = handoff ? withHandoff(handoff, String(given ?? "")) : given;
-    const before = provider.getSession(sessionId)?.transcript.length ?? 0;
-    const send = provider.getSession(sessionId)?.status === "running" ? provider.followUp(sessionId, text, attachments) : provider.prompt(sessionId, text, attachments);
-    const reportFailure = sessionError(sessionId, provider);
-    send.catch((error: unknown) => {
-      // Only a message that never reached the session gives its handoff back: one the harness took carries it.
-      const now = chatRecords.get(sessionId);
-      if (handoff && now && !now.pending && (provider.getSession(sessionId)?.transcript.length ?? 0) <= before) chatRecords.save(sessionId, { ...now, pending: handoff });
-      reportFailure(error);
-    });
-  }
+  const { refusal, sendPrompt, deliver } = promptSender(host);
 
   // Stops a running switch at its next step. The summary turn runs on the model the chat is leaving, which still
   // holds the chat's id, and may wait on a permission nobody can see.
@@ -105,7 +80,7 @@ export function sessionRoutes(host: Host): Route[] {
   async function sendHeld(sessionId: string, run: SwitchRun) {
     for (const [index, held] of run.held.entries()) {
       const before = providers.getSession(sessionId)?.transcript.length ?? 0;
-      await sendPrompt(sessionId, held.text, held.attachments);
+      await sendPrompt(sessionId, held.text, held.attachments, held.note);
       if (index < run.held.length - 1) await untilTaken(sessionId, before);
     }
   }
@@ -146,6 +121,21 @@ export function sessionRoutes(host: Host): Route[] {
     if (provider.showStoredSession) return provider.showStoredSession(sessionId, gone.path);
     if (!gone.home) fs.mkdirSync(paths.chatHome, { recursive: true });
     return provider.loadSession(sessionId, gone.home ?? canonicalCwd(paths.chatHome));
+  }
+
+  function loadStored(provider: Provider, sessionId: string, cwd: string, options: { rules?: string }) {
+    const running = store.loading.get(sessionId);
+    if (running) return running;
+    if (provider.getSession(sessionId)) return provider.loadSession(sessionId, cwd, options);
+    const job = Promise.resolve()
+      .then(() => provider.loadSession(sessionId, cwd, options))
+      .catch(async (error: unknown) => {
+        await provider.forgetSession(sessionId).catch(() => {});
+        throw error;
+      })
+      .finally(() => store.loading.delete(sessionId));
+    store.loading.set(sessionId, job);
+    return job;
   }
 
   function holderOf(sessionId: string): Provider {
@@ -214,13 +204,14 @@ export function sessionRoutes(host: Host): Route[] {
           ...(brotli ? { "Content-Encoding": "br" } : {}),
         });
         const stream = brotli ? brotliPage(res) : res;
-        // A page asks for changed fields only. One built before that, still open across a host update, gets whole snapshots.
-        const page = { write: (chunk: string) => stream.write(chunk), changes: url.searchParams.get("changes") === "1" };
+        // Older pages cannot fetch history, so only version 2 can receive a partial transcript.
+        const asked = url.searchParams.get("changes");
+        const page = { write: (chunk: string) => stream.write(chunk), changes: asked === "1" || asked === "2", openChanges: asked === "2" };
         // A new page gets the model catalog as the providers have it now, not as it was at the last change.
         publish({});
-        page.write(`data: ${JSON.stringify(store.snapshot)}\n\n`);
+        page.write(`data: ${JSON.stringify(page.openChanges ? { ...store.snapshot, open: store.snapshot.open.map(tail) } : store.snapshot)}\n\n`);
         store.clients.add(page);
-        for (const provider of providers.enabled().filter((each) => each.startsWithPage)) {
+        for (const provider of providers.enabled()) {
           const found = installed.get(provider.id) ?? provider.detect().then((detected) => detected.installed, () => false);
           installed.set(provider.id, found);
           found
@@ -236,6 +227,19 @@ export function sessionRoutes(host: Host): Route[] {
           clearInterval(beat);
           store.clients.delete(page);
         });
+      },
+    },
+    {
+      method: "GET",
+      path: "/api/transcript",
+      handle({ res, url }) {
+        const session = store.snapshot.open.find((each) => each.id === url.searchParams.get("sessionId"));
+        if (!session) {
+          sendJson(res, 404, { error: "No session is open" });
+          return;
+        }
+        const before = Number(url.searchParams.get("before")) || 0;
+        sendJson(res, 200, olderItems(session, before));
       },
     },
     {
@@ -260,7 +264,7 @@ export function sessionRoutes(host: Host): Route[] {
           // The restored panes still open if a session log cannot be read.
         }
         publish({ surface: surfaces.surface(), open: presentedOpen(), ...activity(), error: null });
-        sendJson(res, 200, { surface: surfaces.surface(), open: store.snapshot.open });
+        sendJson(res, 200, { surface: surfaces.surface(), open: store.snapshot.open.map(tail) });
       },
     }),
     route({
@@ -276,6 +280,7 @@ export function sessionRoutes(host: Host): Route[] {
         model: z.string().optional(),
         effort: z.string().optional(),
         mode: z.string().optional(),
+        folderId: z.string().optional(),
       }),
       async handle({ res, body }) {
         const chat = Boolean(body.chat);
@@ -342,11 +347,14 @@ export function sessionRoutes(host: Host): Route[] {
         else if (body.beside) desk.add(session.id);
         else desk.replace(session.id);
         changeSidebar((state) => {
-          const prompted = notePrompt(chat ? state : showProject(state, sidebarHome(next)), session.id);
-          return chat ? noteChat(prompted, session.id) : prompted;
+          if (chat) return noteChat(notePrompt(state, session.id), session.id);
+          const home = sidebarHome(next);
+          const prompted = notePrompt(showProject(state, home), session.id);
+          const folder = prompted.folders.find((item) => item.id === body.folderId && item.cwd === home);
+          return folder ? moveToFolder(prompted, [session.id], folder.id) : prompted;
         });
         publish({ open: presentedOpen(), sessions: safeSessions(store.snapshot.cwd), ...catalogSnapshot(), ...activity(), error: null });
-        sendJson(res, 200, { sessionId: session.id, open: store.snapshot.open });
+        sendJson(res, 200, { sessionId: session.id, open: store.snapshot.open.map(tail) });
       },
     }),
     route({
@@ -358,7 +366,7 @@ export function sessionRoutes(host: Host): Route[] {
       async handle({ res, body }) {
         const { sessionId } = body;
         const provider = holderOf(sessionId);
-        if (!isSessionId(sessionId) || !provider.previewStoredSession || provider.getSession(sessionId)) {
+        if (!isSessionId(sessionId) || !provider.previewStoredSession || (provider.getSession(sessionId) && !store.loading.has(sessionId))) {
           sendJson(res, 200, { session: null });
           return;
         }
@@ -370,7 +378,7 @@ export function sessionRoutes(host: Host): Route[] {
         }
         const shown = presentedStored(stored, provider);
         // /api/images serves the pictures of a loaded chat only, so they show once this chat has loaded.
-        sendJson(res, 200, { session: { ...shown, transcript: shown.transcript.map((item) => ({ ...item, images: undefined })) } });
+        sendJson(res, 200, { session: tail({ ...shown, transcript: shown.transcript.map((item) => ({ ...item, images: undefined })) }) });
       },
     }),
     route({
@@ -392,7 +400,7 @@ export function sessionRoutes(host: Host): Route[] {
           return;
         }
         if (body.beside && desk.has(sessionId)) {
-          sendJson(res, 200, { open: store.snapshot.open });
+          sendJson(res, 200, { open: store.snapshot.open.map(tail) });
           return;
         }
         if (body.beside && !desk.canAdd(sessionId)) {
@@ -406,8 +414,30 @@ export function sessionRoutes(host: Host): Route[] {
         // A builder session gets the folder's board rules again, for a harness that needs them on every load.
         // A chat whose folder came back lets go of its copy in the stand-in folder, which a load would return as it is.
         if (!gone && store.goneFolders.has(sessionId)) await provider.forgetSession(sessionId);
-        const session = gone ? await openToRead(provider, sessionId, gone) : await provider.loadSession(sessionId, next, builder ? { rules: sessionRules(next, null, sessionId) } : {});
-        if (!session) throw new Error("Session did not load");
+        const load = () => (gone ? openToRead(provider, sessionId, gone) : loadStored(provider, sessionId, next, builder ? { rules: sessionRules(next, null, sessionId) } : {}));
+        const before = desk.ids();
+        const place = () => {
+          if (!current()) return;
+          if (body.replaceId) desk.replaceSlot(body.replaceId, sessionId);
+          else if (body.beside) desk.add(sessionId);
+          else desk.replace(sessionId);
+        };
+        if (!gone) place();
+        let session;
+        try {
+          session = await load();
+          if (!session) throw new Error("Session did not load");
+        } catch (error) {
+          if (desk.has(sessionId)) {
+            if (current() && !body.beside) {
+              desk.clear();
+              for (const id of before) desk.add(id);
+            } else if (!before.includes(sessionId)) desk.remove(sessionId);
+            publish({ open: presentedOpen(), ...activity() });
+          }
+          throw error;
+        }
+        if (gone) place();
         if (session.status === "idle") clearSessionError(session.id);
         // The index keeps the folder that is gone, so the chat stays marked until it moves.
         if (gone) store.goneFolders.set(session.id, gone);
@@ -415,20 +445,17 @@ export function sessionRoutes(host: Host): Route[] {
           store.goneFolders.delete(session.id);
           providers.remember(session, provider);
         }
-        if (!current()) {
-          sendJson(res, 200, { open: store.snapshot.open, overtaken: true });
+        if (!desk.has(sessionId)) {
+          sendJson(res, 200, { open: store.snapshot.open.map(tail), overtaken: true });
           return;
         }
-        if (body.replaceId) desk.replaceSlot(body.replaceId, session.id);
-        else if (body.beside) desk.add(session.id);
-        else desk.replace(session.id);
         try {
           followOpenSessions();
         } catch {
           // The opened copy still shows if the session log cannot be read.
         }
-        publish({ open: presentedOpen(), cwd: builder ? next : store.snapshot.cwd, ...catalogSnapshot(), ...activity(), error: null });
-        sendJson(res, 200, { open: store.snapshot.open });
+        publish({ open: presentedOpen(), cwd: builder && current() ? next : store.snapshot.cwd, ...catalogSnapshot(), ...activity(), error: null });
+        sendJson(res, 200, { open: store.snapshot.open.map(tail) });
       },
     }),
     route({
@@ -638,7 +665,7 @@ export function sessionRoutes(host: Host): Route[] {
       method: "POST",
       path: "/api/prompt",
       maxBody: MAX_PROMPT_BYTES,
-      body: SessionBody.extend({ text: z.string().optional(), attachments: Attachments }),
+      body: SessionBody.extend({ text: z.string().optional(), attachments: Attachments, voice: z.boolean().optional() }),
       handle: onDeskOrUnsent(({ res, body, sessionId }) => {
         try {
           composePrompt(body.text, body.attachments);
@@ -646,36 +673,20 @@ export function sessionRoutes(host: Host): Route[] {
           sendJson(res, statusOf(error, 400), { error: messageOf(error) });
           return;
         }
-        if (store.goneFolders.has(sessionId)) {
-          sendJson(res, 409, { error: "This chat's folder is gone. Continue it in another folder first." });
+        const refused = refusal(sessionId);
+        if (refused) {
+          sendJson(res, 409, { error: refused });
           return;
         }
-        // A message sent while the chat moves to another provider waits for the new model.
-        const run = store.switching.get(sessionId);
-        if (run) {
-          run.held.push({ text: body.text, attachments: body.attachments });
-          changeSidebar((state) => notePrompt(state, sessionId));
-          publish({ open: presentedOpen(), ...catalogSnapshot() });
-          sendJson(res, 202, { ok: true });
-          return;
-        }
-        const provider = holderOf(sessionId);
-        if (!providers.isEnabled(provider)) {
-          sendJson(res, 409, { error: offMessage(provider) });
-          return;
-        }
-        store.unsent.delete(sessionId);
-        changeSidebar((state) => notePrompt(state, sessionId));
-        publish({ ...catalogSnapshot(), ...activity() });
+        void deliver(sessionId, body.text, { attachments: body.attachments, note: voiceNote(body.voice) });
         sendJson(res, 202, { ok: true });
-        void sendPrompt(sessionId, body.text, body.attachments);
       }),
     }),
     route({
       method: "POST",
       path: "/api/steer",
       maxBody: MAX_PROMPT_BYTES,
-      body: SessionBody.extend({ text: Text, attachments: Attachments, at: z.enum(["now", "next"]).default("now") }),
+      body: SessionBody.extend({ text: Text, attachments: Attachments, at: z.enum(["now", "next"]).default("now"), voice: z.boolean().optional() }),
       handle: onDesk(({ res, body, sessionId }) => {
         let hasFiles: boolean;
         try {
@@ -694,10 +705,11 @@ export function sessionRoutes(host: Host): Route[] {
         changeSidebar((state) => notePrompt(state, sessionId));
         publish({ ...catalogSnapshot(), ...activity() });
         const current = provider.getSession(sessionId);
+        const note = voiceNote(body.voice);
         if (current?.status !== "running") {
           sendJson(res, 202, { ok: true });
           ensureProvider(provider)
-            .then(() => provider.prompt(sessionId, text, attachments).catch(sessionError(sessionId, provider)))
+            .then(() => provider.prompt(sessionId, text, attachments, { note }).catch(sessionError(sessionId, provider)))
             .catch((error: unknown) => providerError(provider, error));
           return;
         }
@@ -705,7 +717,7 @@ export function sessionRoutes(host: Host): Route[] {
         // A provider that cannot steer this message queues it behind the turn instead.
         const { capabilities } = provider;
         const steerable = capabilities.steer && (!hasFiles || capabilities.steerAttachments);
-        const steered = provider.steer && steerable ? provider.steer(sessionId, text, { at: body.at, attachments }) : provider.followUp(sessionId, text, attachments);
+        const steered = provider.steer && steerable ? provider.steer(sessionId, text, { at: body.at, attachments, note }) : provider.followUp(sessionId, text, attachments, { note });
         steered.catch(sessionError(sessionId, provider));
       }),
     }),
@@ -1034,7 +1046,7 @@ export function sessionRoutes(host: Host): Route[] {
       handle: onDesk(async ({ res, body, sessionId }) => {
         await holderOf(sessionId).setConfig(sessionId, body.configId, body.value);
         publish({ open: presentedOpen() });
-        sendJson(res, 200, { open: store.snapshot.open });
+        sendJson(res, 200, { open: store.snapshot.open.map(tail) });
       }),
     }),
   ];
@@ -1057,4 +1069,8 @@ function brotliPage(res: ServerResponse) {
       compressor.flush();
     },
   };
+}
+
+function voiceNote(voice: boolean | undefined) {
+  return voice ? CALL_NOTE : undefined;
 }

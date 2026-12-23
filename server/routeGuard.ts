@@ -1,4 +1,4 @@
-// The one check for routes that act on a session: its id must be on the desk, or be a new session still
+// The one check for routes that act on a session: its id must be on the desk and loaded, or be a new session still
 // waiting for its first prompt. A POST names the session in its body, whose schema must keep sessionId, other methods
 // in the sessionId query parameter.
 
@@ -37,6 +37,10 @@ export function deskGuard({ desk, providers, store }: Pick<Host, "desk" | "provi
     return typeof named === "string" ? named : "";
   }
 
+  function isOpen(sessionId: string) {
+    return desk.has(sessionId) && !store.loading.has(sessionId);
+  }
+
   function refuse({ res }: RouteRequest, closed: Closed) {
     sendJson(res, closed.status, { error: closed.error });
   }
@@ -46,7 +50,7 @@ export function deskGuard({ desk, providers, store }: Pick<Host, "desk" | "provi
     onDesk<Body>(handle: Handler<OnDeskRequest<Body>>, closed: Closed = NOT_OPEN): Handler<RouteRequest<Body>> {
       return (request) => {
         const sessionId = sessionIdOf(request);
-        if (!desk.has(sessionId)) return refuse(request, closed);
+        if (!isOpen(sessionId)) return refuse(request, closed);
         return handle({ ...request, sessionId });
       };
     },
@@ -54,7 +58,7 @@ export function deskGuard({ desk, providers, store }: Pick<Host, "desk" | "provi
     onDeskOrUnsent<Body>(handle: Handler<OnDeskRequest<Body>>): Handler<RouteRequest<Body>> {
       return (request) => {
         const sessionId = sessionIdOf(request);
-        if (!desk.has(sessionId) && !store.unsent.has(sessionId)) return refuse(request, NOT_OPEN);
+        if (!isOpen(sessionId) && !store.unsent.has(sessionId)) return refuse(request, NOT_OPEN);
         return handle({ ...request, sessionId });
       };
     },
@@ -62,7 +66,7 @@ export function deskGuard({ desk, providers, store }: Pick<Host, "desk" | "provi
     onDeskOrWaiting<Body>(handle: Handler<OnDeskRequest<Body>>): Handler<RouteRequest<Body>> {
       return (request) => {
         const sessionId = sessionIdOf(request);
-        if (!desk.has(sessionId) && !store.snapshot.needsYou.some((wait) => wait.sessionId === sessionId)) return refuse(request, NOT_OPEN);
+        if (!isOpen(sessionId) && !store.snapshot.needsYou.some((wait) => wait.sessionId === sessionId)) return refuse(request, NOT_OPEN);
         return handle({ ...request, sessionId });
       };
     },
@@ -72,7 +76,7 @@ export function deskGuard({ desk, providers, store }: Pick<Host, "desk" | "provi
         const sessionId = sessionIdOf(request);
         const provider = providers.forSession(sessionId);
         const current = provider.getSession(sessionId);
-        if (!desk.has(sessionId) || !current) return refuse(request, closed);
+        if (!isOpen(sessionId) || !current) return refuse(request, closed);
         return handle({ ...request, sessionId, current, provider });
       };
     },

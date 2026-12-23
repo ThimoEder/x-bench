@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, utimesSync, writeFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { listSessions, sessionIndex } from "./sessions.ts";
@@ -68,6 +68,37 @@ test("a summary that is mid-write or missing is skipped, and a missing root list
   assert.deepEqual(sessionIndex(root).rows.map((row) => row.id), ["whole"]);
   assert.deepEqual(listSessions("/work/app", path.join(root, "missing")), []);
   assert.deepEqual(sessionIndex(path.join(root, "missing")), { rows: [], subagentIds: [] });
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("a summary is read again only when its file's time or size changes", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "x-bench-kept-"));
+  const file = path.join(root, encodeURIComponent("/work/app"), "aaa", "summary.json");
+  const write = (title: string, at: number) => {
+    writeSummary(root, "/work/app", "aaa", { generated_title: title });
+    utimesSync(file, at, at);
+  };
+  const titles = () => [...listSessions("/work/app", root), ...sessionIndex(root).rows].map((row) => row.title);
+  write("First", 1_700_000_000);
+  assert.deepEqual(titles(), ["First", "First"]);
+  write("Other", 1_700_000_000);
+  assert.deepEqual(titles(), ["First", "First"]);
+  write("Other", 1_700_000_002);
+  assert.deepEqual(titles(), ["Other", "Other"]);
+  write("Longer title", 1_700_000_002);
+  assert.deepEqual(titles(), ["Longer title", "Longer title"]);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("a session added to or removed from a folder that was listed before shows on the next read", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "x-bench-groups-"));
+  const ids = () => sessionIndex(root).rows.map((row) => row.id).sort();
+  writeSummary(root, "/work/app", "aaa", { generated_title: "A" });
+  assert.deepEqual(ids(), ["aaa"]);
+  writeSummary(root, "/work/app", "bbb", { generated_title: "B" });
+  assert.deepEqual(ids(), ["aaa", "bbb"]);
+  rmSync(path.join(root, encodeURIComponent("/work/app"), "aaa"), { recursive: true });
+  assert.deepEqual(ids(), ["bbb"]);
   rmSync(root, { recursive: true, force: true });
 });
 

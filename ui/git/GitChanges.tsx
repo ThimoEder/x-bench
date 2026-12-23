@@ -24,6 +24,8 @@ export interface GitChangesProps {
   reviewNonce?: number;
   scope?: ChangeScope;
   onScope?: (scope: ChangeScope) => void;
+  undecided?: { readonly current: boolean };
+  onDecide?: (scope: ChangeScope) => void;
   // The pane head's slot the scope and revert controls render into.
   headSlot?: HTMLElement | null;
 }
@@ -69,7 +71,12 @@ export function patchText(data: unknown): string {
   return (isRecord(patch) && typeof patch.patch === "string" && patch.patch) || "";
 }
 
-export function GitChanges({ session, call, onOpen, onStack, onSelect, activePath = "", watch = false, reviewNonce = 0, scope = "head", onScope, headSlot }: GitChangesProps) {
+// shortcut: names the default branch main or master, read it from origin/HEAD if a repo uses another name.
+function offersBranch(branch: unknown): boolean {
+  return branch !== "main" && branch !== "master";
+}
+
+export function GitChanges({ session, call, onOpen, onStack, onSelect, activePath = "", watch = false, reviewNonce = 0, scope = "head", onScope, undecided, onDecide, headSlot }: GitChangesProps) {
   const [info, setInfo] = useState<GitInfo | null>(null);
   // The scope info was loaded for. Until it matches scope, the list on screen belongs to the other scope.
   const [infoScope, setInfoScope] = useState(scope);
@@ -83,6 +90,7 @@ export function GitChanges({ session, call, onOpen, onStack, onSelect, activePat
   const onOpenRef = useRef(onOpen);
   const onStackRef = useRef(onStack);
   const onSelectRef = useRef(onSelect);
+  const onDecideRef = useRef(onDecide);
   const selectedRef = useRef<unknown>("");
   const snapshotRef = useRef("");
   const watchedId = useRef(session.id);
@@ -91,6 +99,7 @@ export function GitChanges({ session, call, onOpen, onStack, onSelect, activePat
   onOpenRef.current = onOpen;
   onStackRef.current = onStack;
   onSelectRef.current = onSelect;
+  onDecideRef.current = onDecide;
   selectedRef.current = selected;
 
   useEffect(() => {
@@ -111,6 +120,11 @@ export function GitChanges({ session, call, onOpen, onStack, onSelect, activePat
         const data = await callRef.current("/api/git", { base: scope }, "POST", { quiet: true });
         if (cancel) return;
         const files = listedFiles(isRecord(data) ? data.files : undefined);
+        if (undecided?.current && isGitInfo(data) && !data.error) {
+          const openOnBranch = files.length === 0 && offersBranch(data.branch);
+          onDecideRef.current?.(openOnBranch ? "main" : "head");
+          if (openOnBranch) return;
+        }
         const stacked = Boolean(onStackRef.current);
         const selectedPath = files.some((file) => file.path === selectedRef.current) ? selectedRef.current : "";
         if (selectedRef.current && !selectedPath && !stacked) {
@@ -154,13 +168,12 @@ export function GitChanges({ session, call, onOpen, onStack, onSelect, activePat
       cancel = true;
       unwatch();
     };
-  }, [session.id, session.status, watch, scope]);
+  }, [session.id, session.status, watch, scope, undecided]);
 
   const files = infoScope === scope ? listedFiles(info?.files) : [];
   const shownKey = files.map((file) => `${file.path}\0${file.additions || 0}\0${file.deletions || 0}`).join("\n");
   const marked = onSelect ? activePath : selected;
-  // shortcut: names the default branch main or master, read it from origin/HEAD if a repo uses another name.
-  const switchable = scope === "main" || (info?.branch !== "main" && info?.branch !== "master");
+  const switchable = scope === "main" || offersBranch(info?.branch);
   // Reverting committed work would discard commits, so only uncommitted changes revert.
   const revertable = scope === "head" && !info?.error && files.length > 0;
 
@@ -204,9 +217,10 @@ export function GitChanges({ session, call, onOpen, onStack, onSelect, activePat
   }, [scope, session.id]);
 
   function choose(next: ChangeScope) {
-    if (next === scope) return;
-    setArmed(false);
-    snapshotRef.current = "";
+    if (next !== scope) {
+      setArmed(false);
+      snapshotRef.current = "";
+    }
     onScope?.(next);
   }
 

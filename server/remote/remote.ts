@@ -120,7 +120,10 @@ export function createRemote({ port, token, devices, tunnel, local, settings, ha
         if (!res.headersSent) sendJson(res, 500, { error: "Request failed" });
       });
     });
-    server.on("upgrade", (_req, socket) => socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"));
+    server.on("upgrade", (_req, socket) => {
+      socket.on("error", () => {});
+      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+    });
     return { kind, tunnel: linkTunnel, server, listening: null, generation: 0, on: false };
   }
 

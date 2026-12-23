@@ -17,6 +17,18 @@ contextBridge.exposeInMainWorld("xBenchDesktop", {
   theme(choice) {
     ipcRenderer.send("app:theme", choice);
   },
+  deviceDetach(id, size) {
+    ipcRenderer.send("device:detach", id, size);
+  },
+  deviceReturn(id) {
+    ipcRenderer.send("device:return", id);
+  },
+  onDeviceWindows(listener) {
+    const forward = (_event, ids) => listener(ids);
+    ipcRenderer.on("device:windows", forward);
+    ipcRenderer.send("device:windows");
+    return () => ipcRenderer.removeListener("device:windows", forward);
+  },
   unityBounds(bounds) {
     ipcRenderer.send("unity:bounds", bounds ?? null);
   },

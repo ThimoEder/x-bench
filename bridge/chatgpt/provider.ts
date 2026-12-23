@@ -13,13 +13,13 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { messageOf, withoutRules, type AcpOptions } from "../acp.ts";
+import { messageOf, withoutHostNotes, withVoiceNote, type AcpOptions } from "../acp.ts";
 import { AdapterClient, adapterEntry as entryOf, adapterEnvironment, stderrTail } from "../adapter.ts";
 import type { PromptBlock } from "../attachments.ts";
 import { commandVersion } from "../command.ts";
 import { fields, isRecord, listOf, maybe } from "../lenient.ts";
 import type { ConfigOption, Image, Translated } from "../protocol.ts";
-import type { AccountUsage, Capabilities, Detected, Mode, ModeChoice, ModelCatalog, ModelChoice, NewSession, Provider, SessionToolGrant, SideAnswer, SideEntry } from "../provider.ts";
+import type { AccountUsage, Capabilities, Detected, Mode, ModeChoice, ModelCatalog, ModelChoice, NewSession, Provider, SessionToolGrant, SideAnswer, SideQuestionOptions, SideEntry, SteerOptions } from "../provider.ts";
 import type { ReducerEvent } from "../reducer.ts";
 import type { RpcNotification, RpcRequest } from "../rpc.ts";
 import { nodeStdioAgent, spawnStdioAgent } from "../stdio.ts";
@@ -54,6 +54,7 @@ const RECENT_MODELS = 4;
 const MODE_OPTION = "mode";
 const COLLABORATION_OPTION = "collaboration_mode";
 const EFFORT_OPTION = "reasoning_effort";
+const FAST_MODEL = "gpt-6-luna";
 const FAST_OPTION = "fast-mode";
 
 // Codex names its sessions after their first prompt. The sidebar gets its first line, cut short.
@@ -466,7 +467,7 @@ export class ChatGptProvider extends AdapterClient implements Provider {
     return (await super.listSessions(cwd)).filter((entry) => !entry.sessionId || !this.sideForks.has(entry.sessionId));
   }
 
-  async sideQuestion(sessionId: string, question: string): Promise<SideAnswer> {
+  async sideQuestion(sessionId: string, question: string, options?: SideQuestionOptions): Promise<SideAnswer> {
     const session = this.require(sessionId);
     const text = question.trim();
     if (!text) throw new Error("Ask a question first");
@@ -485,6 +486,10 @@ export class ChatGptProvider extends AdapterClient implements Provider {
     try {
       await this.rpc.request("session/set_mode", { sessionId: fork.sessionId, modeId: "read-only" }, 30000);
       await this.rpc.request("session/set_config_option", { sessionId: fork.sessionId, configId: COLLABORATION_OPTION, value: "plan" }, 30000);
+      if (options?.fast) {
+        await this.rpc.request("session/set_config_option", { sessionId: fork.sessionId, configId: "model", value: FAST_MODEL }, 30000);
+        await this.rpc.request("session/set_config_option", { sessionId: fork.sessionId, configId: EFFORT_OPTION, value: "low" }, 30000);
+      }
       await this.rpc.request("session/prompt", {
         sessionId: fork.sessionId,
         prompt: [{ type: "text", text: `${SIDE_INSTRUCTIONS}\n\nSide question:\n${text}` }],
@@ -500,7 +505,7 @@ export class ChatGptProvider extends AdapterClient implements Provider {
       }
     }
     const entry = { id: randomUUID(), question: text, answer, askedAt: new Date().toISOString() };
-    if (this.sessionMap.has(sessionId) && this.sideClears.get(sessionId) === clears) this.options.saveSideAnswer?.(sessionId, entry);
+    if (options?.keep !== false && this.sessionMap.has(sessionId) && this.sideClears.get(sessionId) === clears) this.options.saveSideAnswer?.(sessionId, entry);
     return { id: entry.id, answer };
   }
 
@@ -580,10 +585,10 @@ export class ChatGptProvider extends AdapterClient implements Provider {
   // A message typed during a turn joins it (Codex's turn/steer). When the turn has just ended, the
   // adapter starts a new turn with it. The adapter never echoes a steered message live, so the
   // transcript adds it here.
-  async steer(sessionId: string, text: string) {
+  async steer(sessionId: string, text: string, { note }: SteerOptions = {}) {
     const session = this.require(sessionId);
-    if (session.status !== "running") return this.followUp(sessionId, text);
-    const result = await this.rpc.request("_session/steering", { sessionId, prompt: [{ type: "text", text: this.skillText(sessionId, text) }] });
+    if (session.status !== "running") return this.followUp(sessionId, text, undefined, { note });
+    const result = await this.rpc.request("_session/steering", { sessionId, prompt: [{ type: "text", text: withVoiceNote(note, this.skillText(sessionId, text)) }] });
     // The adapter answers a steer it could not deliver with this outcome, not an error.
     if (isRecord(result) && result.outcome === "failed") throw new Error("Codex could not take the message. Send it again once the turn ends.");
     if (isRecord(result) && result.outcome === "startedNewTurn") {
@@ -644,7 +649,7 @@ function systemPrompt(text: string) {
 }
 
 function shortTitle(title: string) {
-  const line = withoutRules(title).trim().split("\n")[0]?.trim() ?? "";
+  const line = withoutHostNotes(title).trim().split("\n")[0]?.trim() ?? "";
   if (line.length <= TITLE_LENGTH) return line;
   const cut = line.slice(0, TITLE_LENGTH - 1);
   const space = cut.lastIndexOf(" ");

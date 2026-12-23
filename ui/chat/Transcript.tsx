@@ -1,27 +1,32 @@
-import { useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent as ReactDragEvent } from "react";
 import type { ComposerCatalog, OpenSession, ProviderView, ShellView, TaskSuggestion } from "../../server/snapshot.ts";
 import type { TaskStart } from "../../server/board/taskStart.ts";
 import type { WorktreePlan } from "../folder/draftWorktree.ts";
 import type { CallOptions } from "../launchToken.ts";
 import { useDesk } from "../deskContext.ts";
+import { useStableCallback } from "../useStableCallback.ts";
 import { SessionShelf, TranscriptHeader } from "./TranscriptHeader.tsx";
 import { MessageList, TurnCards } from "./messages/MessageList.tsx";
 import { Queue } from "./Queue.tsx";
 import { BoardOffer } from "../board/BoardOffer.tsx";
 import { TaskCards } from "../board/TaskCards.tsx";
-import { Composer } from "./composer/Composer.tsx";
+import { Composer, type ComposerSession } from "./composer/Composer.tsx";
 import { FolderGone } from "../folder/FolderGone.tsx";
 import type { ComposerSeed, DraftCommit } from "./composer/Composer.tsx";
 import { BtwWindow } from "./BtwWindow.tsx";
 import { SwitchConfirm } from "./composer/SwitchConfirm.tsx";
+import type { DraftLanding } from "./useDraftSession.ts";
 import type { SwitchChoice } from "./composer/switchModels.ts";
+import { VoiceMode, type CallSend, type CallStatus } from "../voice/VoiceMode.tsx";
+import { activeEngine, useSpeech } from "../voice/useSpeech.ts";
+import { setVoiceMode, useVoiceMode } from "../voice/voiceMode.ts";
 
 // A new-session draft (App's draftSession) carries only these fields of an open session.
 type DraftFields = "id" | "cwd" | "title" | "transcript" | "status" | "configOptions" | "queue" | "revision" | "modeId";
 
 // loading: the page shows the chat while the host loads it.
-export type TranscriptSession = Pick<OpenSession, DraftFields> & Partial<Omit<OpenSession, DraftFields>> & { loading?: boolean; archived?: true };
+export type TranscriptSession = Pick<OpenSession, DraftFields> & Partial<Omit<OpenSession, DraftFields | "loading">> & { loading?: boolean; archived?: true };
 
 // An ApiCall bound to the pane's session.
 export type SessionCall = (path: string, body?: Record<string, unknown>, method?: string, options?: CallOptions) => Promise<unknown>;
@@ -49,6 +54,7 @@ export interface TranscriptProps {
   onCwd?: (cwd: string | undefined) => void;
   worktree?: WorktreePlan;
   onWorktree?: (plan: WorktreePlan) => void;
+  landing?: DraftLanding | undefined;
   seed?: ComposerSeed | null;
   onSeedApplied?: () => void;
   focusComposerId?: string | null;
@@ -61,14 +67,23 @@ export interface TranscriptProps {
   onRoutine?: (session: TranscriptSession, prompt: string) => void;
 }
 
-export function Transcript({ session, catalog = null, providers = [], solo, canSplit, plain = false, onFocus, onDropSession, shells, terminalOpen = false, onOpenFolder, live = false, hotkey = true, onCommit, onConfig, onWarm, onCwd, worktree, onWorktree, seed, onSeedApplied, focusComposerId, focusTick = 0, welcome = false, taskBoard = null, onStartTask, onRoutine }: TranscriptProps) {
-  const { call, openFile: openInDock, openProject } = useDesk();
+export const Transcript = memo(function Transcript({ session, catalog = null, providers = [], solo, canSplit, plain = false, onFocus, onDropSession, shells, terminalOpen = false, onOpenFolder, live = false, hotkey = true, onCommit, onConfig, onWarm, onCwd, worktree, onWorktree, landing, seed, onSeedApplied, focusComposerId, focusTick = 0, welcome = false, taskBoard = null, onStartTask, onRoutine }: TranscriptProps) {
+  const { call, openFile: openInDock, openProject, loadOlder } = useDesk();
   const [dropEdge, setDropEdge] = useState(false);
   const [btwOpen, setBtwOpen] = useState(false);
   const [btwSeed, setBtwSeed] = useState("");
   const [btwTick, setBtwTick] = useState(0);
   const [switchTo, setSwitchTo] = useState<SwitchChoice | null>(null);
   const [sentTick, setSentTick] = useState(0);
+  const pane = useRef<HTMLElement>(null);
+  const voiceSend = useRef<CallSend | null>(null);
+  const [callStatus, setCallStatus] = useState<CallStatus | null>(null);
+  const canCall = Boolean(activeEngine(useSpeech()));
+  const voiceModeOn = useVoiceMode() && canCall;
+  const voiceMode = useMemo(
+    () => (canCall ? { on: voiceModeOn, toggle: () => setVoiceMode(!voiceModeOn), call: voiceModeOn ? callStatus : null } : undefined),
+    [canCall, voiceModeOn, callStatus],
+  );
 
   const running = session.status === "running";
   const loading = Boolean(session.loading);
@@ -86,9 +101,16 @@ export function Transcript({ session, catalog = null, providers = [], solo, canS
   const provider = providers.find((item) => item.id === (session.provider || "grok")) ?? providers[0] ?? null;
   const providerLabel = (id: string) => providers.find((item) => item.id === id)?.label || id;
 
-  function act(path: string, body?: Record<string, unknown>, method?: string, options?: CallOptions) {
+  const act = useStableCallback((path: string, body?: Record<string, unknown>, method?: string, options?: CallOptions) => {
     return call(path, { sessionId: session.id, ...body }, method, options);
-  }
+  });
+  const { id, cwd, status, modeId, configOptions, suggestion, mentions, commands, switching } = session;
+  const composerSession = useMemo<ComposerSession>(
+    () => ({ id, cwd, status, modeId, configOptions, suggestion, mentions, commands, loading, switching }),
+    [id, cwd, status, modeId, configOptions, suggestion, mentions, commands, loading, switching],
+  );
+  const onSent = useCallback(() => setSentTick((tick) => tick + 1), []);
+  const routine = useStableCallback((prompt: string) => onRoutine?.(session, prompt));
 
   // A file in the session folder opens in the review dock. The chat surface has no dock, and the dock shows
   // only the session folder, so any other file (a screenshot under /tmp, say) is shown in Finder instead.
@@ -101,14 +123,15 @@ export function Transcript({ session, catalog = null, providers = [], solo, canS
       .catch(() => {});
   }
 
-  function openBtw(question: string) {
+  const openBtw = useCallback((question: string) => {
     setBtwSeed(question || "");
     setBtwTick((tick) => tick + 1);
     setBtwOpen(true);
-  }
+  }, []);
 
   return (
     <main
+      ref={pane}
       className={dropEdge ? "session drop-edge" : "session"}
       data-testid="pane"
       data-draft={drafting ? "true" : undefined}
@@ -136,6 +159,7 @@ export function Transcript({ session, catalog = null, providers = [], solo, canS
         followTick={sentTick}
         onOpenFile={openFile}
         onOpenBoard={openProject}
+        onLoadOlder={loadOlder}
         onSendNow={(id) => act("/api/steer/now", { id })}
         onRemoveSteer={(id) => act("/api/steer/remove", { id })}
         providerLabel={providerLabel}
@@ -146,6 +170,7 @@ export function Transcript({ session, catalog = null, providers = [], solo, canS
         footer={plain || drafting || running ? null : <BoardOffer session={session} />}
       />
       <div className="composer-stack">
+        {voiceModeOn && hotkey && !session.folderGone ? <VoiceMode key={session.id} pane={pane} onStatus={setCallStatus} session={session} drafting={drafting} send={voiceSend} /> : null}
         <TurnCards session={session} providerLabel={session.errorProvider ? providerLabel(session.errorProvider) : provider?.label} agentLabel={provider?.label} running={running} remote={remote} act={act} />
         <Queue queue={queue} act={act} />
         {session.folderGone ? (
@@ -171,12 +196,13 @@ export function Transcript({ session, catalog = null, providers = [], solo, canS
               onCwd={onCwd}
               worktree={worktree}
               onWorktree={onWorktree}
+              landing={landing}
               onOpenFolder={onOpenFolder}
               shells={shells}
               terminalOpen={terminalOpen}
             />
             <Composer
-              session={session}
+              session={composerSession}
               provider={provider}
               catalog={catalog}
               onSwitch={drafting ? undefined : setSwitchTo}
@@ -187,12 +213,14 @@ export function Transcript({ session, catalog = null, providers = [], solo, canS
               onConfig={onConfig}
               onWarm={onWarm}
               onOpenBtw={openBtw}
-              {...(onRoutine ? { onRoutine: (prompt: string) => onRoutine(session, prompt) } : {})}
-              onSent={() => setSentTick((tick) => tick + 1)}
+              {...(onRoutine ? { onRoutine: routine } : {})}
+              onSent={onSent}
               seed={seed}
               onSeedApplied={onSeedApplied}
               focusComposerId={focusComposerId}
               focusTick={focusTick}
+              voiceMode={voiceMode}
+              voiceSend={voiceSend}
             />
           </>
         )}
@@ -210,7 +238,7 @@ export function Transcript({ session, catalog = null, providers = [], solo, canS
       ) : null}
     </main>
   );
-}
+});
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

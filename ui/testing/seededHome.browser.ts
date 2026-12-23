@@ -11,6 +11,7 @@ test("a seeded chat opens on its thinking, its tool calls and its steps", async 
   for (const row of ["Thought", "Read 1 file", "Edit", "Run Show what changed", "Searched 1 pattern", "Search the web", "Check the list", "chat_id", "Run npm test", "Change the list"]) {
     await expect(main.getByText(row).first()).toBeVisible();
   }
+  await expect(main.getByTestId("branch-menu")).toContainText("atlas:Git");
   await expect(page).toHaveScreenshot("seeded-chat.png");
 
   await page.getByRole("tab", { name: "Chat" }).click();

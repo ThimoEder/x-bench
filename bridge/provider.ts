@@ -75,6 +75,11 @@ export interface SideEntry {
   askedAt: string | null;
 }
 
+export interface SideQuestionOptions {
+  keep?: boolean;
+  fast?: boolean;
+}
+
 export interface SideAnswer {
   id: string | null;
   answer: string;
@@ -97,7 +102,11 @@ export interface AccountUsage extends UsageWindow {
 // When a steered message reaches the agent: at once, interrupting the current step, or at its next step.
 export type SteerTiming = "now" | "next";
 
-export interface SteerOptions {
+export interface MessageOptions {
+  note?: string;
+}
+
+export interface SteerOptions extends MessageOptions {
   at?: SteerTiming;
   attachments?: unknown;
 }
@@ -151,9 +160,7 @@ export interface Provider {
   detect(): Promise<Detected>;
   models(): ModelCatalog;
 
-  // Its plan usage and service notices come only from a running agent, so it starts when a page opens.
-  readonly startsWithPage?: boolean;
-  // Starts with the page when startsWithPage, else when a session needs it. start() is safe to call again.
+  // The host starts it when a page opens, or when a session needs it. start() is safe to call again.
   start(): Promise<void>;
   stop(): Promise<void>;
 
@@ -175,9 +182,9 @@ export interface Provider {
   // New board rules for an open builder session, sent with its next prompt. Empty rules drop ones not sent yet.
   updateRules?(sessionId: string, rules: string): void;
 
-  prompt(sessionId: string, text: unknown, attachments?: unknown): Promise<SessionState | undefined>;
+  prompt(sessionId: string, text: unknown, attachments?: unknown, options?: MessageOptions): Promise<SessionState | undefined>;
   // A message sent while a turn runs. A provider without a queue sends it once the turn ends.
-  followUp(sessionId: string, text: unknown, attachments?: unknown): Promise<SessionState | undefined>;
+  followUp(sessionId: string, text: unknown, attachments?: unknown, options?: MessageOptions): Promise<SessionState | undefined>;
   cancel(sessionId: string): void;
   answerPermission(sessionId: string, optionId: string): void;
   cancelPermission(sessionId: string): void;
@@ -215,8 +222,11 @@ export interface Provider {
   // nothing once the agent has read it.
   sendSteerNow?(sessionId: string, id: string): Promise<void>;
   removeSteer?(sessionId: string, id: string): Promise<void>;
-  sideQuestion?(sessionId: string, question: string): Promise<SideAnswer>;
+  // keep: false leaves the exchange out of the side history the /btw window shows. fast answers on the provider's
+  // small, quick model where it has one.
+  sideQuestion?(sessionId: string, question: string, options?: SideQuestionOptions): Promise<SideAnswer>;
   sideHistory?(sessionId: string): SideEntry[];
+  warmSideQuestion?(sessionId: string): void;
   clearSideHistory?(sessionId: string): void;
   answerPlan?(sessionId: string, outcome: string): void;
   // Stops one background task (an entry of the session's backgroundTasks) without cancelling the turn.

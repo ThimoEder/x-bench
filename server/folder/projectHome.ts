@@ -108,7 +108,7 @@ export function readGrokWorktreeLinks(dbPath: string = defaultDb): WorktreeLinks
 export function createProjectLocator(dbPath: string = defaultDb): ProjectLocator {
   let stamp: number | undefined = undefined;
   let links: WorktreeLinks = new Map();
-  const cache = new Map<string, ProjectPlace>();
+  const cache = new Map<string, { place: ProjectPlace; gone: boolean }>();
   let checkedAt = 0;
   return (cwd) => {
     const key = canonicalCwd(String(cwd || ""));
@@ -122,11 +122,11 @@ export function createProjectLocator(dbPath: string = defaultDb): ProjectLocator
     }
     if (!key) return { home: "", worktree: null };
     const cached = cache.get(key);
-    if (cached) return cached;
-    const found = projectHome(key, links, readGitWorktree);
     // A removed worktree's folder can come back as a worktree at the same path.
-    if (existsSync(key)) cache.set(key, found);
-    return found;
+    if (cached && !(cached.gone && existsSync(key))) return cached.place;
+    const place = projectHome(key, links, readGitWorktree);
+    cache.set(key, { place, gone: !existsSync(key) });
+    return place;
   };
 }
 

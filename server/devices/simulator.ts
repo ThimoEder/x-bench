@@ -2,7 +2,7 @@
 // PlatformDriver per platform: ios/iosDriver.ts and android/androidDriver.ts. Positions are in points on iOS
 // and dp on Android, the units screenshots come back in; each driver scales them to its pixels.
 
-import type { Button, DevicePlatform, Point } from "./deviceMath.ts";
+import { closable, type Button, type DevicePlatform, type Point } from "./deviceMath.ts";
 import type { RunCommand } from "../runProcess.ts";
 import type { ScreenNode } from "./screenTree.ts";
 import type { WebSocketConnection } from "../websocket.ts";
@@ -70,6 +70,7 @@ export interface PlatformDriver {
   status(): Promise<Partial<ToolStatus>>;
   list(): Promise<SimDevice[]>;
   boot(device: SimDevice): Promise<SimDevice>;
+  shutdown(device: Pick<SimDevice, "id" | "name">): Promise<void>;
   screenshot(device: SimDevice): Promise<Shot>;
   frame(device: SimDevice): Promise<Shot>;
   // The live view for each viewer, or null when the device has none.
@@ -115,6 +116,7 @@ export function createSimulator(options: SimulatorOptions) {
   const android = createAndroidDriver({ run: options.run, ...options.android });
   const drivers: Record<DevicePlatform, PlatformDriver> = { ios, android };
   const frames = new Map<string, Promise<Shot>>();
+  const closing = new Map<string, Promise<void>>();
 
   function driverOf(device: Pick<SimDevice, "platform">): PlatformDriver {
     return drivers[device.platform];
@@ -143,7 +145,17 @@ export function createSimulator(options: SimulatorOptions) {
     return device.booted ? device : driverOf(device).boot(device);
   }
 
+  async function shutdown(device: Pick<SimDevice, "id" | "platform" | "name">): Promise<void> {
+    if (!closable(device)) throw Object.assign(new Error(`${device.name} is a physical device, which X Bench cannot close.`), { status: 400 });
+    const pending = closing.get(device.id);
+    if (pending) return pending;
+    const job = driverOf(device).shutdown(device).finally(() => closing.delete(device.id));
+    closing.set(device.id, job);
+    return job;
+  }
+
   function booted(device: SimDevice): SimDevice {
+    if (closing.has(device.id)) throw new Error(`${device.name} is closing.`);
     if (!device.booted) throw new Error(`${device.name} is not running. Boot it with simulator_boot first.`);
     return device;
   }
@@ -176,6 +188,7 @@ export function createSimulator(options: SimulatorOptions) {
     list,
     find,
     boot,
+    shutdown,
     frame,
     touchPath,
     close,

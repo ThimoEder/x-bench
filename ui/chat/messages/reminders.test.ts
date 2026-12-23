@@ -136,3 +136,11 @@ test("a queue run's event is a line of its own, and stays out of the message", (
   assert.equal(userMessageView('<x-bench-queue-event kind="other">Something</x-bench-queue-event>').notice?.title, "Queue run");
   assert.equal(userMessageView("How does <x-bench-queue-event> work?").spoken, "How does <x-bench-queue-event> work?");
 });
+
+test("another chat's message keeps its text under a chip naming the sending chat", () => {
+  assert.deepEqual(userMessageView('<x-bench-chat-message chat="s1" title="Plan the release">\nPlease review the brief.\n</x-bench-chat-message>'), {
+    spoken: "Please review the brief.",
+    harnessOnly: false,
+    notice: { title: "From chat", tone: "quiet", detail: "Plan the release (s1)" },
+  });
+});

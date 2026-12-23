@@ -9,7 +9,7 @@ import { persistShowArchived, readShowArchived } from "./archiveView.ts";
 import { Sidebar, type SidebarProps } from "./Sidebar.tsx";
 
 export interface SidebarActions {
-  openDraft: (folder?: string) => void;
+  openDraft: (folder?: string, folderId?: string) => void;
   startChat: () => void;
   selectSurface: (mode: Surface) => unknown;
   openSession: (session: SidebarSession) => void;

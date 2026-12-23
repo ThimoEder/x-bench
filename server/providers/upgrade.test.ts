@@ -102,6 +102,20 @@ test("a failing device stream is answered with a 500", async (t) => {
   assert.equal(await handshake(port, { path: "/api/devices/stream" }), "HTTP/1.1 500 Internal Server Error");
 });
 
+test("a page that drops its socket before the answer does not end the host", async (t) => {
+  const { promise: gone, resolve: dropped } = Promise.withResolvers<void>();
+  const port = await host(t, {
+    deviceStream: async (_address, _req, socket) => {
+      socket.once("close", () => dropped());
+      client.resetAndDestroy();
+      await gone;
+    },
+  });
+  const client = net.connect(port, "127.0.0.1", () => client.write(`GET /api/devices/stream HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nOrigin: http://127.0.0.1:${port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`));
+  await gone;
+  assert.equal(await handshake(port, { path: "/elsewhere" }), "HTTP/1.1 404 Not Found");
+});
+
 test("the built page has no hot reload, so Vite's upgrade is refused", async (t) => {
   const port = await host(t, { hotReload: undefined });
   assert.equal(await handshake(port, { protocol: "vite-hmr" }), "HTTP/1.1 404 Not Found");

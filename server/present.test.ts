@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { emptySession, reduce } from "../bridge/reducer.ts";
+import { emptySession, reduce, type TranscriptItem } from "../bridge/reducer.ts";
 import { presentFrozen, presentInput, presentSession, type PresentedItem } from "./present.ts";
 
 function waitingOn(rawInput: unknown) {
@@ -104,4 +104,17 @@ test("a permission that sends only its tool call's id takes the title and input 
   assert.equal(permission?.kind, "execute");
   assert.deepEqual(permission?.rawInput, { server: "linear", tool: "get_issue", arguments: { id: "ABC-1" } });
   assert.equal(presentSession(waitingOn({ command: "ls" })).pendingPermission?.title, "Approve Plan");
+});
+
+test("an item the reducer kept presents as the same object, and a changed or still thinking one presents anew", () => {
+  const done: TranscriptItem = { id: "a1", type: "assistant", text: "Done.", streaming: false };
+  const thinking: TranscriptItem = { id: "t1", type: "thought", text: "Hmm", streaming: true, startedAt: 1 };
+  const session = { ...emptySession({ id: "s", cwd: "/repo" }), transcript: [done, thinking] };
+  const [first, thought] = presentSession(session).transcript;
+  const [again, thoughtAgain] = presentSession({ ...session, revision: 1 }).transcript;
+  assert.equal(again, first);
+  assert.notEqual(thoughtAgain, thought);
+  const [grown] = presentSession({ ...session, transcript: [{ ...done, text: "Done!" }] satisfies TranscriptItem[] }).transcript;
+  assert.notEqual(grown, first);
+  assert.equal(grown?.type === "assistant" ? grown.text : "", "Done!");
 });

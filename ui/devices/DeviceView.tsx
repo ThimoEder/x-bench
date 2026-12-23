@@ -5,6 +5,7 @@ import { apiFetch, withToken, type CallOptions } from "../launchToken.ts";
 import type { ClipboardEvent as ReactClipboardEvent, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 import type { Device, Point, Size } from "../../server/devices/deviceMath.ts";
 import { DevicePicker, sortStartable, type StartableDevice } from "./DevicePicker.tsx";
+import { deviceWindowsBridge, useDetachedDevices } from "./deviceWindows.ts";
 import { hidUsage } from "./hidKeys.ts";
 
 export interface DeviceViewProps {
@@ -13,6 +14,7 @@ export interface DeviceViewProps {
   // The device the chat showed last, and where the shown device is reported.
   device?: string;
   onDevice?: (id: string) => void;
+  pinned?: boolean;
 }
 
 
@@ -100,7 +102,7 @@ function errorOf(data: unknown): string {
   return isRecord(data) && typeof data.error === "string" ? data.error : "";
 }
 
-export function DeviceView({ call, active, device: picked = "", onDevice }: DeviceViewProps) {
+export function DeviceView({ call, active, device: picked = "", onDevice, pinned = false }: DeviceViewProps) {
   const callRef = useRef(call);
   callRef.current = call;
   const [devices, setDevices] = useState<Device[]>([]);
@@ -126,6 +128,7 @@ export function DeviceView({ call, active, device: picked = "", onDevice }: Devi
   const [notice, setNotice] = useState("");
   // The name of a device the person started from the menu, while it boots.
   const [starting, setStarting] = useState<string | null>(null);
+  const [closing, setClosing] = useState<string[]>([]);
   const selected = devices.find((device) => device.id === selectedId) || null;
   const selectedRef = useRef(selectedId);
   selectedRef.current = selectedId;
@@ -133,9 +136,13 @@ export function DeviceView({ call, active, device: picked = "", onDevice }: Devi
   const named = useRef("");
   if (selected) named.current = selected.name;
   const lost = useRef<{ id: string; name: string } | null>(null);
+  const [windows] = useState(deviceWindowsBridge);
+  const detached = useDetachedDevices(windows).includes(selectedId);
+  const leaving = closing.includes(selectedId);
+  const live = active && !detached && !leaving;
   const ios = selected?.platform === "ios" && selected.state === "booted";
   const androidLive = selected?.platform === "android" && selected.state === "device";
-  const interactive = (selected?.platform === "android" && selected.state === "device") || (ios && touchable === true);
+  const interactive = !detached && (androidLive || (ios && touchable === true));
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [stage, setStage] = useState<Size>({ width: 0, height: 0 });
   // The picture's size, for the screen's shape before and while it streams.
@@ -160,7 +167,7 @@ export function DeviceView({ call, active, device: picked = "", onDevice }: Devi
 
   useEffect(() => {
     setKeyboard(null);
-    if (!active || !androidLive) return undefined;
+    if (!live || !androidLive) return undefined;
     let cancelled = false;
     callRef.current("/api/devices/input", { id: selectedId, action: "keyboard-state" }, "POST", { quiet: true })
       .then((data) => {
@@ -170,10 +177,10 @@ export function DeviceView({ call, active, device: picked = "", onDevice }: Devi
     return () => {
       cancelled = true;
     };
-  }, [active, androidLive, selectedId]);
+  }, [live, androidLive, selectedId]);
 
   useEffect(() => {
-    if (!active || !ios) return;
+    if (!live || !ios) return;
     let cancelled = false;
     callRef.current("/api/devices/tools", undefined, "GET", { quiet: true })
       .then((data) => {
@@ -185,7 +192,7 @@ export function DeviceView({ call, active, device: picked = "", onDevice }: Devi
     return () => {
       cancelled = true;
     };
-  }, [active, ios]);
+  }, [live, ios]);
 
   const devicesRef = useRef(devices);
   devicesRef.current = devices;
@@ -194,9 +201,10 @@ export function DeviceView({ call, active, device: picked = "", onDevice }: Devi
 
   // A device the dock picked forgets the one that left, unless the dock only echoes this view's own fallback.
   useEffect(() => {
+    if (pinned) return;
     if (picked !== selectedRef.current) lost.current = null;
     setSelectedId(chosen(devicesRef.current, picked));
-  }, [picked]);
+  }, [picked, pinned]);
 
   useEffect(() => {
     if (selectedId) onDeviceRef.current?.(selectedId);
@@ -209,12 +217,17 @@ export function DeviceView({ call, active, device: picked = "", onDevice }: Devi
       try {
         const data = await callRef.current("/api/devices", undefined, "POST", { quiet: true });
         if (cancelled) return;
-        const rows = listedDevices(data);
+        const rows = pinned ? listedDevices(data).filter(isPinned) : listedDevices(data);
         setDevices(rows);
-        setSelectedId(nextSelection(rows));
+        if (!pinned) setSelectedId(nextSelection(rows));
+        else if (!rows.length) setError("This device is not running. Its screen comes back here when it starts.");
       } catch (loadError) {
         if (!cancelled) setError(messageOf(loadError) || "Couldn't list devices");
       }
+    }
+    function isPinned(device: Device): boolean {
+      if (device.id !== selectedRef.current) return false;
+      return device.platform === "ios" || (device.state === "device" && (!named.current || device.name === named.current));
     }
     // A device that leaves while shown, as an emulator does when it restarts, comes back into view on its return.
     function nextSelection(rows: Device[]): string {
@@ -236,10 +249,14 @@ export function DeviceView({ call, active, device: picked = "", onDevice }: Devi
       cancelled = true;
       clearInterval(timer);
     };
-  }, [active]);
+  }, [active, pinned]);
 
   useEffect(() => {
-    if (!active || streaming || !selected || selected.state === "unauthorized" || selected.state === "offline") {
+    if (!pinned) setError("");
+  }, [pinned, selected?.id]);
+
+  useEffect(() => {
+    if (!live || streaming || !selected || selected.state === "unauthorized" || selected.state === "offline") {
       setSrc("");
       return undefined;
     }
@@ -285,11 +302,10 @@ export function DeviceView({ call, active, device: picked = "", onDevice }: Devi
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- restarts only when the device or its state changes
-  }, [active, streaming, selected?.id, selected?.state]);
+  }, [live, streaming, selected?.id, selected?.state]);
 
   useEffect(() => {
-    const live = selected && ((selected.platform === "android" && selected.state === "device") || (selected.platform === "ios" && selected.state === "booted"));
-    if (!active || !selected || !live) {
+    if (!live || !selected || !(ios || androidLive)) {
       setStreaming(false);
       return undefined;
     }
@@ -389,7 +405,7 @@ export function DeviceView({ call, active, device: picked = "", onDevice }: Devi
       setStreaming(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reconnects only when the device or its state changes
-  }, [active, selected?.id, selected?.platform, selected?.state, reconnect]);
+  }, [live, selected?.id, selected?.platform, selected?.state, reconnect]);
 
   function readPoint(event: ReactPointerEvent<HTMLDivElement>): Point | null {
     const node = streaming ? canvasRef.current : imgRef.current;
@@ -607,9 +623,41 @@ export function DeviceView({ call, active, device: picked = "", onDevice }: Devi
     }
   }
 
+  async function closeDevice(device: Device) {
+    setClosing((ids) => [...ids, device.id]);
+    setNotice("");
+    try {
+      await callRef.current("/api/devices/shutdown", { id: device.id, name: device.name }, "POST", { silent: true });
+      const rows = listedDevices(await callRef.current("/api/devices", undefined, "POST", { quiet: true }));
+      setDevices(rows);
+      if (lost.current?.id === device.id) lost.current = null;
+      setSelectedId(rows.length ? chosen(rows, selectedRef.current) : "");
+      if (!rows.length) onDeviceRef.current?.("");
+    } catch (closeError) {
+      setNotice(messageOf(closeError) || `Couldn't close ${device.name}`);
+    } finally {
+      setClosing((ids) => ids.filter((id) => id !== device.id));
+    }
+  }
+
+  useEffect(() => {
+    if (pinned && selected) document.title = selected.name;
+  }, [pinned, selected]);
+
+  useEffect(() => {
+    if (pinned && interactive) stageRef.current?.focus({ preventScroll: true });
+  }, [pinned, interactive]);
+
+  function detach() {
+    const pane = stageRef.current?.parentElement;
+    if (!selected || !pane) return;
+    windows?.deviceDetach(selected.id, { width: (fitted?.width ?? 0) * (1 + 2 * shape.bezel) + 32, height: pane.clientHeight });
+  }
+
+  const viewOnly = ios && touchable === false;
   const keys = ios ? IOS_KEYS : ANDROID_KEYS;
   // A device is picked and its first picture is on the way: the phone shows with a spinner on its screen.
-  const loading = Boolean(starting) || (Boolean(selected) && !src && !streaming && !error && selected?.state !== "unauthorized");
+  const loading = Boolean(starting) || (leaving && Boolean(selected)) || (Boolean(selected) && !detached && !src && !streaming && !error && selected?.state !== "unauthorized");
   const frameStyle = fitted
     ? {
         width: fitted.width,
@@ -621,20 +669,26 @@ export function DeviceView({ call, active, device: picked = "", onDevice }: Devi
 
   return (
     <section className="device-pane" data-testid="device-view">
-      <div className="device-bar">
-        <DevicePicker
-          devices={devices}
-          selectedId={selectedId}
-          starting={starting}
-          onSelect={(id) => {
-            lost.current = null;
-            setSelectedId(id);
-          }}
-          onStart={(device) => void startDevice(device)}
-          loadStartable={loadStartable}
-        />
-        {ios && touchable === false ? <span className="device-status">View only · See Settings → Devices</span> : null}
-      </div>
+      {pinned && !viewOnly ? null : (
+        <div className="device-bar">
+          {pinned ? null : (
+            <DevicePicker
+              devices={devices}
+              selectedId={selectedId}
+              starting={starting}
+              closing={closing}
+              onSelect={(id) => {
+                lost.current = null;
+                setSelectedId(id);
+              }}
+              onStart={(device) => void startDevice(device)}
+              onClose={(device) => void closeDevice(device)}
+              loadStartable={loadStartable}
+            />
+          )}
+          {viewOnly ? <span className="device-status">View only · See Settings → Devices</span> : null}
+        </div>
+      )}
       <div
         ref={stageRef}
         className="device-stage"
@@ -649,31 +703,42 @@ export function DeviceView({ call, active, device: picked = "", onDevice }: Devi
         onPointerCancel={onPointerCancel}
         onDragStart={(event) => event.preventDefault()}
       >
-        <div className={src || streaming || loading ? "device-frame" : "device-frame is-empty"} style={frameStyle}>
-          <div className={starting ? "device-screen is-starting" : "device-screen"} style={fitted ? { borderRadius: Math.round(fitted.width * shape.radius) } : undefined}>
-            <canvas
-              ref={canvasRef}
-              className={streaming ? "" : "device-stream-wait"}
-              data-testid="device-stream"
-              draggable={false}
-            />
-            {src && !streaming ? (
-              <img
-                ref={imgRef}
-                src={src}
-                alt=""
-                data-testid="device-screen"
-                draggable={false}
-                onLoad={(event) => measured(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)}
-              />
-            ) : null}
-            {loading ? <span className="device-loading" role="status" aria-label="Loading the screen" /> : null}
+        {detached && selected && !starting ? (
+          <div className="device-away" data-testid="device-away">
+            <p>{selected.name} is in its own window.</p>
+            <button type="button" className="text-button" onClick={detach}>Show window</button>
+            <button type="button" className="text-button" onClick={() => windows?.deviceReturn(selected.id)}>Bring back</button>
+            {notice ? <p className="device-error">{notice}</p> : null}
           </div>
-        </div>
-        {src || streaming || loading || !(error || notice || selected?.state === "unauthorized") ? null : (
-          <p className="dock-empty">{selected?.state === "unauthorized" ? "Allow USB debugging on the emulator." : error || notice}</p>
+        ) : (
+          <>
+            <div className={src || streaming || loading ? "device-frame" : "device-frame is-empty"} style={frameStyle}>
+              <div className={starting ? "device-screen is-starting" : "device-screen"} style={fitted ? { borderRadius: Math.round(fitted.width * shape.radius) } : undefined}>
+                <canvas
+                  ref={canvasRef}
+                  className={streaming ? "" : "device-stream-wait"}
+                  data-testid="device-stream"
+                  draggable={false}
+                />
+                {src && !streaming ? (
+                  <img
+                    ref={imgRef}
+                    src={src}
+                    alt=""
+                    data-testid="device-screen"
+                    draggable={false}
+                    onLoad={(event) => measured(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)}
+                  />
+                ) : null}
+                {loading ? <span className="device-loading" role="status" aria-label="Loading the screen" /> : null}
+              </div>
+            </div>
+            {src || streaming || loading || !(error || notice || selected?.state === "unauthorized") ? null : (
+              <p className="dock-empty">{selected?.state === "unauthorized" ? "Allow USB debugging on the emulator." : notice || error}</p>
+            )}
+            {(src || streaming || loading) && (notice || (error && !loading)) ? <p className="device-error">{notice || error}</p> : null}
+          </>
         )}
-        {(error || notice) && (src || streaming) ? <p className="device-error">{error || notice}</p> : null}
       </div>
       {selected && (src || streaming) ? (
         <div className="device-keys" role="toolbar" aria-label="Device controls">
@@ -708,6 +773,11 @@ export function DeviceView({ call, active, device: picked = "", onDevice }: Devi
           <button type="button" className="icon" aria-label="Save a screenshot" data-tip="Save a screenshot" onClick={() => void saveScreenshot()}>
             <CameraIcon />
           </button>
+          {windows ? (
+            <button type="button" className="icon" aria-label="Open in its own window" data-tip="Open in its own window" onClick={detach}>
+              <DetachIcon />
+            </button>
+          ) : null}
         </div>
       ) : null}
     </section>
@@ -787,6 +857,14 @@ function CameraIcon() {
     <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
       <path d="M2.75 5.75a1.5 1.5 0 0 1 1.5-1.5h1.3l1-1.5h2.9l1 1.5h1.3a1.5 1.5 0 0 1 1.5 1.5v5.5a1.5 1.5 0 0 1-1.5 1.5h-7.5a1.5 1.5 0 0 1-1.5-1.5z" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
       <circle cx="8" cy="8.4" r="2.1" fill="none" stroke="currentColor" strokeWidth="1.3" />
+    </svg>
+  );
+}
+
+function DetachIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M7 3.75H4.25a1.5 1.5 0 0 0-1.5 1.5v6.5a1.5 1.5 0 0 0 1.5 1.5h6.5a1.5 1.5 0 0 0 1.5-1.5V9M9.75 2.75h3.5v3.5M13 3 8 8" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }

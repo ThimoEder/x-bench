@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { OpenSession } from "../../server/snapshot.ts";
 import { loadingSession, type Opening } from "../dock/deskView.ts";
 import type { CallOptions } from "../launchToken.ts";
@@ -75,8 +75,11 @@ export function useChatOpener(call: ChatOpenerOptions["call"], fail: ChatOpenerO
     [call, fail],
   );
 
+  const listedId = useRef("");
   useEffect(() => {
-    if (opening && open.some((session) => session.id === opening.session.id)) setOpening(null);
+    const listed = opening ? open.find((session) => session.id === opening.session.id) : undefined;
+    if (opening && (listed ? !listed.loading : listedId.current === opening.session.id)) setOpening(null);
+    listedId.current = listed?.id ?? "";
   }, [opening, open]);
 
   return { opening, opener };

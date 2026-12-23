@@ -65,7 +65,7 @@ export function FolderGroup({ project, row: { folder, sessions: listed }, outer,
         >
           …
         </button>
-        {menuOpen ? <FolderMenu folder={folder} queue={queue} menu={menu} list={list} /> : null}
+        {menuOpen ? <FolderMenu project={project} folder={folder} queue={queue} menu={menu} list={list} /> : null}
       </div>
       {closed ? null : (
         <ul className="folder-chats">
@@ -93,7 +93,7 @@ export function FolderGroup({ project, row: { folder, sessions: listed }, outer,
   );
 }
 
-function FolderMenu({ folder, queue, menu: { page, name = "", place }, list }: { folder: SidebarFolder; queue: QueueView | undefined; menu: Menu; list: SidebarList }) {
+function FolderMenu({ project, folder, queue, menu: { page, name = "", place }, list }: { project: SidebarProject; folder: SidebarFolder; queue: QueueView | undefined; menu: Menu; list: SidebarList }) {
   const { call, closeMenu, updateMenu } = list;
   return (
     <FloatingMenu page={page ?? "main"} place={place} onClose={closeMenu}>
@@ -112,6 +112,17 @@ function FolderMenu({ folder, queue, menu: { page, name = "", place }, list }: {
         </form>
       ) : (
         <>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={list.busy}
+            onClick={() => {
+              closeMenu();
+              list.onChat?.(project.cwd, folder.id);
+            }}
+          >
+            New chat in folder
+          </button>
           <button type="button" role="menuitem" onClick={() => updateMenu({ page: "name", name: folder.name })}>
             Rename folder
           </button>

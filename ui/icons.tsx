@@ -23,6 +23,14 @@ export function CheckIcon() {
   );
 }
 
+export function WaveIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M2.5 7v2M5 5v6M8 3v10M11 5.5v5M13.5 7v2" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 export function FillWindowIcon() {
   return (
     <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">

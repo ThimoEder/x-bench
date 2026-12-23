@@ -1,8 +1,8 @@
-import { readdirSync, readFileSync, existsSync, statSync, type Dirent } from "node:fs";
+import { readdirSync, readFileSync, existsSync, statSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { z } from "zod";
-import { canonicalCwd } from "../../bridge/home.ts";
+import { canonicalCwd, withRealPaths } from "../../bridge/home.ts";
 import { fields, maybe } from "../../bridge/lenient.ts";
 import type { SessionListRow, SidebarSession } from "../snapshot.ts";
 
@@ -37,7 +37,7 @@ export function isSessionId(id: unknown): id is string {
   return typeof id === "string" && sessionIdPattern.test(id);
 }
 
-export { canonicalCwd };
+export { canonicalCwd, withRealPaths };
 
 export function listSessions(cwd: string, root = defaultRoot): SessionListRow[] {
   const abs = path.resolve(cwd);
@@ -92,30 +92,46 @@ function forEachSummary(root: string, visit: (summary: Summary, dirName: string)
   for (const group of readdirSync(root, { withFileTypes: true })) {
     if (!group.isDirectory()) continue;
     const groupDir = path.join(root, group.name);
-    let entries: Dirent[];
+    let names: string[];
     try {
-      entries = readdirSync(groupDir, { withFileTypes: true });
+      names = sessionFolders(groupDir);
     } catch {
       continue;
     }
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      const summaryPath = path.join(groupDir, entry.name, "summary.json");
-      if (!existsSync(summaryPath)) continue;
+    for (const name of names) {
       try {
-        visit(readSummary(summaryPath), entry.name);
+        visit(readSummary(path.join(groupDir, name, "summary.json")), name);
       } catch {
-        // Skip a summary that is mid-write.
+        // Skip a session folder with no summary, and a summary that is mid-write.
       }
     }
   }
 }
 
-// Callers skip a null summary like a partial write.
+const groups = new Map<string, { mtimeMs: number; names: string[] }>();
+
+// A group folder's time changes when a session folder is added or removed, so an unchanged group is listed once.
+function sessionFolders(groupDir: string): string[] {
+  const { mtimeMs } = statSync(groupDir);
+  const kept = groups.get(groupDir);
+  if (kept && kept.mtimeMs === mtimeMs) return kept.names;
+  const names = readdirSync(groupDir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+  groups.set(groupDir, { mtimeMs, names });
+  return names;
+}
+
+// A same-size rewrite within one filesystem timestamp tick can reuse a stale summary.
+const summaries = new Map<string, { mtimeMs: number; size: number; summary: Summary }>();
+
 function readSummary(file: string): Summary {
+  const { mtimeMs, size } = statSync(file);
+  const kept = summaries.get(file);
+  if (kept && kept.mtimeMs === mtimeMs && kept.size === size) return kept.summary;
   const raw: unknown = JSON.parse(readFileSync(file, "utf8"));
   if (raw === null) throw new Error("summary.json is null");
-  return Summary.parse(raw);
+  const summary = Summary.parse(raw);
+  summaries.set(file, { mtimeMs, size, summary });
+  return summary;
 }
 
 // An id that is not a string reads as missing.
@@ -130,7 +146,7 @@ function isSubagentSession(summary: Summary): boolean {
 
 export function isDirectory(cwd: string): boolean {
   try {
-    return statSync(cwd).isDirectory();
+    return statSync(cwd, { throwIfNoEntry: false })?.isDirectory() ?? false;
   } catch {
     return false;
   }

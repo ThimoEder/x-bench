@@ -9,17 +9,28 @@ import { composePrompt, withThumbnails, type ComposedPrompt, type PromptBlock } 
 import { acpFacts, type ToolCall, type ToolFacts } from "./tools.ts";
 import { formContent, formFields } from "./elicitation.ts";
 
-// Board rules sent inside a prompt sit in this tag, also in older sessions' history. The transcript and the title leave them out.
+// The host's notes sent inside a prompt (board rules, the voice call note) sit in these tags, also in older sessions'
+// history. The transcript, the queue and the title leave them out.
 const RULES_TAG = "x-bench-board-rules";
-const RULES_BLOCK = new RegExp(`<${RULES_TAG}>[\\s\\S]*?</${RULES_TAG}>\\s*`, "g");
+const VOICE_TAG = "x-bench-voice-call";
+const HOST_NOTE = /<(x-bench-board-rules|x-bench-voice-call)>[\s\S]*?<\/\1>\s*/g;
 
-export function withoutRules(text: string) {
-  return text.replace(RULES_BLOCK, "");
+export function withoutHostNotes(text: string) {
+  return text.replace(HOST_NOTE, "");
 }
 
-function withRules(rules: string, blocks: PromptBlock[]): PromptBlock[] {
-  if (!rules) return blocks;
-  const tagged = `<${RULES_TAG}>\n${rules}\n</${RULES_TAG}>\n\n`;
+// A steer that goes as plain text carries the voice call note the same way.
+export function withVoiceNote(note: string | undefined, text: string): string {
+  return note ? `<${VOICE_TAG}>\n${note}\n</${VOICE_TAG}>\n\n${text}` : text;
+}
+
+export function withVoiceNoteBlocks(note: string | undefined, blocks: PromptBlock[]): PromptBlock[] {
+  return withNote(VOICE_TAG, note ?? "", blocks);
+}
+
+function withNote(tag: string, note: string, blocks: PromptBlock[]): PromptBlock[] {
+  if (!note) return blocks;
+  const tagged = `<${tag}>\n${note}\n</${tag}>\n\n`;
   const [head, ...tail] = blocks;
   return head?.type === "text" ? [{ ...head, text: tagged + head.text }, ...tail] : [{ type: "text", text: tagged }, ...blocks];
 }
@@ -39,7 +50,7 @@ import {
   type Translated,
 } from "./protocol.ts";
 import type { InitializeRequest } from "@agentclientprotocol/sdk";
-import type { Mode, NewSession, ProviderStatus, SessionToolGrant, SessionTools } from "./provider.ts";
+import type { MessageOptions, Mode, NewSession, ProviderStatus, SessionToolGrant, SessionTools } from "./provider.ts";
 
 const INIT_TIMEOUT_MS = 20000;
 const SESSION_TIMEOUT_MS = 120000;
@@ -67,6 +78,7 @@ interface HeldPrompt {
   id: string;
   version: number;
   text: string;
+  note?: string;
   attachments: unknown;
   files: DisplayAttachment[];
   resolve: (session: SessionState | undefined) => void;
@@ -489,27 +501,27 @@ export class AcpClient {
     }));
   }
 
-  async prompt(sessionId: string, text: unknown, attachments?: unknown) {
+  async prompt(sessionId: string, text: unknown, attachments?: unknown, { note }: MessageOptions = {}) {
     const session = this.require(sessionId);
     if (session.status === "running") throw new Error("session is already running a turn");
     const composed = composePrompt(text, attachments);
     this.apply(sessionId, { type: "begin-turn" });
     this.apply(sessionId, { type: "user", text: composed.text, attachments: composed.attachments });
-    return this.sendPrompt(sessionId, composed);
+    return this.sendPrompt(sessionId, composed, false, note);
   }
 
-  async followUp(sessionId: string, text: unknown, attachments?: unknown): Promise<SessionState | undefined> {
+  async followUp(sessionId: string, text: unknown, attachments?: unknown, options: MessageOptions = {}): Promise<SessionState | undefined> {
     this.require(sessionId);
     const ready = (this.composing.get(sessionId) ?? Promise.resolve()).then(() => withThumbnails(composePrompt(text, attachments)));
     this.composing.set(sessionId, ready.catch(() => {}));
     const composed = await ready;
-    if (this.require(sessionId).status !== "running") return this.prompt(sessionId, text, attachments);
-    if (this.queuesPrompts()) return this.sendPrompt(sessionId, composed, true);
+    if (this.require(sessionId).status !== "running") return this.prompt(sessionId, text, attachments, options);
+    if (this.queuesPrompts()) return this.sendPrompt(sessionId, composed, true, options.note);
     // The agent would refuse a second prompt, so the app holds this one until the turn ends.
     return new Promise((resolve, reject) => {
       const list = this.held.get(sessionId) ?? [];
       this.heldSeq += 1;
-      list.push({ id: `held-${this.heldSeq}`, version: 0, text: composed.text, attachments, files: composed.attachments, resolve, reject });
+      list.push({ id: `held-${this.heldSeq}`, version: 0, text: composed.text, attachments, note: options.note, files: composed.attachments, resolve, reject });
       this.held.set(sessionId, list);
       this.showHeld(sessionId);
     });
@@ -567,7 +579,7 @@ export class AcpClient {
     if (this.status !== "ready" || !session || !first || session.status === "running" || waitsOnPerson(session)) return;
     this.held.set(sessionId, list.slice(1));
     this.showHeld(sessionId);
-    this.prompt(sessionId, first.text, first.attachments).then(first.resolve, (error: unknown) => {
+    this.prompt(sessionId, first.text, first.attachments, { note: first.note }).then(first.resolve, (error: unknown) => {
       first.reject(error instanceof Error ? error : new Error(String(error)));
     });
   }
@@ -577,7 +589,7 @@ export class AcpClient {
     this.held.delete(sessionId);
   }
 
-  private async sendPrompt(sessionId: string, composed: ComposedPrompt, queued = false) {
+  private async sendPrompt(sessionId: string, composed: ComposedPrompt, queued = false, note?: string) {
     const epoch = this.epoch;
     // A queued message can still be edited or removed, and a harness reads a slash command only at the start of the text,
     // so the rules wait for a plain prompt that starts a turn.
@@ -598,7 +610,7 @@ export class AcpClient {
       const result = PromptResult.parse(
         await this.rpc.request(
           "session/prompt",
-          { sessionId, prompt: withRules(rules, this.promptBlocks(sessionId, composed.blocks)) },
+          { sessionId, prompt: withNote(RULES_TAG, rules, withVoiceNoteBlocks(note, this.promptBlocks(sessionId, composed.blocks))) },
           this.options.promptTimeoutMs ?? 0,
         ),
       );
@@ -854,6 +866,10 @@ export class AcpClient {
       const parsed = SessionResult.parse(
         await this.rpc.request("session/load", { sessionId, cwd, mcpServers: this.mcpServers(tools), ...this.loadSessionParams(sessionId, tools) }, SESSION_TIMEOUT_MS),
       );
+      if (!this.sessionMap.has(sessionId)) {
+        this.rpc.request("session/close", { sessionId }, 3000).catch(() => {});
+        return undefined;
+      }
       this.drain(sessionId);
       this.onAgentConfig(sessionId, parsed.configOptions ?? []);
       this.apply(sessionId, {
@@ -930,19 +946,18 @@ export class AcpClient {
 
   // ---- Messages from the agent ----
 
-  // A notification as reducer events, with the board rules tag left out of what the person sees.
   protected readNotification(message: unknown): Translated | null {
     const translated = this.translate(message);
     const shown = translated?.event;
     if (shown?.type === "chunk" && shown.role === "user") {
-      const text = withoutRules(shown.text);
+      const text = withoutHostNotes(shown.text);
       if (!text.trim() && shown.text.trim() && !shown.images?.length) return null;
       shown.text = text;
     }
     // An agent that keeps its own queue reports each prompt's text as it got it.
     if (shown?.type === "queue") {
-      shown.entries = shown.entries.map((entry) => ({ ...entry, text: withoutRules(entry.text) }));
-      if (shown.runningText) shown.runningText = withoutRules(shown.runningText);
+      shown.entries = shown.entries.map((entry) => ({ ...entry, text: withoutHostNotes(entry.text) }));
+      if (shown.runningText) shown.runningText = withoutHostNotes(shown.runningText);
     }
     return translated;
   }
@@ -1093,6 +1108,7 @@ export class AcpClient {
         ...known,
         ...definedFields(entry),
       };
+      if (next.title) next.title = withoutHostNotes(next.title).trim() || next.title;
       this.catalog.set(entry.sessionId, next);
       for (const listener of this.catalogListeners) listener(next);
       if (typeof entry.cwd === "string" && entry.cwd.trim()) this.setSessionCwd(entry.sessionId, entry.cwd);

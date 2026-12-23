@@ -2,7 +2,7 @@
 // fields that changed. The page bundles REMOTE_OFF from here, so its imports stay type-only.
 
 import type { AccountUsage, Capabilities, ModeChoice, ProviderStatus } from "../bridge/provider.ts";
-import type { PresentedSession } from "./present.ts";
+import type { PresentedItem, PresentedSession } from "./present.ts";
 import type { TaskSuggestion } from "./board/taskSuggestions.ts";
 import type { BrowserView } from "./browser/browser.ts";
 import type { DeviceFocus } from "./devices/devices.ts";
@@ -89,7 +89,12 @@ export type ProviderUsage = AccountUsage & { provider: string; label: string };
 
 // An open session with the title the catalog knows for it, the provider that runs it, and the follow-up
 // tasks its agent suggested.
-export type OpenSession = PresentedSession & { title: string | null; provider: string; suggestions: TaskSuggestion[]; archiveOffer?: true; folderGone?: GoneFolder };
+// earlier counts the transcript items before the ones a page holds.
+export type OpenSession = PresentedSession & { title: string | null; provider: string; suggestions: TaskSuggestion[]; archiveOffer?: true; folderGone?: GoneFolder; loading?: true; earlier?: number };
+
+// from replaces a suffix at an absolute index. earlier replaces the entire loaded window.
+// edited replaces items by id, and unset names the fields that are gone.
+export type OpenChange = Partial<OpenSession> & { id: string; from?: number; edited?: PresentedItem[]; unset?: string[] };
 
 export type { BrowserView, DeviceFocus, ShellView, TaskSuggestion };
 export type { RoutinesView, Wait };

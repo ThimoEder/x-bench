@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -15,11 +15,28 @@ export function collapseHome(value: string, home = os.homedir()): string {
   return value.startsWith(`${home}${path.sep}`) ? `~${value.slice(home.length)}` : value;
 }
 
+let realPaths: Map<string, string> | null = null;
+
 export function canonicalCwd(folder: string): string {
-  const resolved = path.resolve(folder);
+  const known = realPaths?.get(folder);
+  if (known !== undefined) return known;
+  let real = path.resolve(folder);
   try {
-    return realpathSync(resolved);
+    // realpath throws for a folder that is gone, which costs far more than this stat.
+    if (statSync(real, { throwIfNoEntry: false })) real = realpathSync(real);
   } catch {
-    return resolved;
+  }
+  realPaths?.set(folder, real);
+  return real;
+}
+
+// Work must be synchronous.
+export function withRealPaths<Result>(work: () => Result): Result {
+  if (realPaths) return work();
+  realPaths = new Map();
+  try {
+    return work();
+  } finally {
+    realPaths = null;
   }
 }

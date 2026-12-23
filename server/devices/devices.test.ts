@@ -90,6 +90,57 @@ test("only a listed device that is running is ready for the Device tab, named by
   assert.equal(findDevice([{ id: "emulator-5554" }], "other"), null);
 });
 
+function oneEmulator() {
+  const host = { avd: "Pixel_9", at: 0, broken: false };
+  const devices = createDevices({
+    adb: "adb",
+    xcrun: "xcrun",
+    now: () => host.at,
+    run: async (_command, args) => {
+      if (host.broken) throw new Error("cannot connect to daemon");
+      if (args.includes("booted")) return { stdout: Buffer.from(JSON.stringify({ devices: {} })) };
+      if (args[0] === "devices") return { stdout: Buffer.from("List of devices attached\nemulator-5554          device model:sdk_gphone64_arm64\n") };
+      return { stdout: Buffer.from(host.avd) };
+    },
+  });
+  return { host, devices, name: async () => (await devices.list()).devices[0]?.name };
+}
+
+test("a closed emulator's name is not given to the next one on its serial", async () => {
+  const { host, devices, name } = oneEmulator();
+  assert.equal(await name(), "Pixel 9");
+  host.avd = "Tablet_11";
+  await devices.forget("emulator-5554");
+  assert.equal(await name(), "Tablet 11");
+});
+
+test("an emulator that took another one's serial is not taken for it", async () => {
+  const { host, devices, name } = oneEmulator();
+  assert.equal(await name(), "Pixel 9");
+  assert.equal((await devices.running("emulator-5554", "Pixel 9"))?.id, "emulator-5554");
+  host.avd = "Tablet_11";
+  await assert.rejects(devices.running("emulator-5554", "Pixel 9"), /Pixel 9 is now Tablet 11, so it was left running/);
+});
+
+test("an emulator that tells no name yet is asked again on the next read", async () => {
+  const { host, name } = oneEmulator();
+  host.avd = "";
+  assert.notEqual(await name(), "Pixel 9");
+  host.avd = "Pixel_9";
+  host.at = 3000;
+  assert.equal(await name(), "Pixel 9");
+});
+
+test("a lookup that fails is not taken for a device that has gone", async () => {
+  const { host, devices } = oneEmulator();
+  assert.equal(await devices.running("emulator-5556", "Pixel 9"), null);
+  assert.equal(await devices.running(IPHONE, "iPhone 17 Pro"), null);
+  host.broken = true;
+  await assert.rejects(devices.running("emulator-5554", "Pixel 9"), /cannot connect to daemon/);
+  await assert.rejects(devices.running(IPHONE, "iPhone 17 Pro"), /cannot connect to daemon/);
+  assert.deepEqual(await devices.list(), { devices: [] });
+});
+
 test("an unauthorized emulator is reconnected once", async () => {
   let lists = 0;
   const calls: string[] = [];

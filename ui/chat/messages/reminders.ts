@@ -1,4 +1,7 @@
+import { CHAT_MESSAGE_TAG } from "../../../server/chat/chatMessage.ts";
 import { EVENT_TAG, type EventKind } from "../../../server/queue/queuePlan.ts";
+
+const CHAT_MESSAGE = new RegExp(`<${CHAT_MESSAGE_TAG} chat="([^"]*)" title="([^"]*)">([\\s\\S]*?)</${CHAT_MESSAGE_TAG}>`, "g");
 
 // A queue run's message to its main chat, which draws as a line of its own.
 const QUEUE_EVENT = new RegExp(`<${EVENT_TAG} kind="(\\w+)">([\\s\\S]*?)</${EVENT_TAG}>`, "g");
@@ -29,11 +32,15 @@ export interface UserMessageView {
 // Any other note that is the whole message stays out of the thread.
 export function userMessageView(text: unknown): UserMessageView {
   const raw = typeof text === "string" ? text : "";
-  if (!OPENING.test(raw) && !raw.includes(`<${EVENT_TAG} `)) {
+  if (!OPENING.test(raw) && !raw.includes(`<${EVENT_TAG} `) && !raw.includes(`<${CHAT_MESSAGE_TAG} `)) {
     return { spoken: raw.trim(), notice: null, harnessOnly: false };
   }
   const notices: (TaskNotice | null)[] = [];
   const spoken = raw
+    .replace(CHAT_MESSAGE, (_, chat: string, title: string, body: string) => {
+      notices.push({ title: "From chat", tone: "quiet", detail: clip(`${title} (${chat})`) });
+      return body;
+    })
     .replace(QUEUE_EVENT, (_, kind: string, body: string) => {
       const known = Object.entries(QUEUE_EVENTS).find(([name]) => name === kind)?.[1];
       notices.push({ ...(known ?? { title: "Queue run", tone: "quiet" as const }), detail: body.trim() });
